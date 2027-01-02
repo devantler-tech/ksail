@@ -7,6 +7,7 @@
 # The bundle-id and url-scheme defaults are the deep-link contract: they must match appUniqueID
 # and deepLinkScheme in desktop/deeplink.go, or single-instance enforcement and ksail:// URL
 # relay silently stop working. desktop/info_plist_test.go asserts the defaults stay in sync.
+# The Apple Silicon release executable and Homebrew cask require macOS 11.0.
 set -euo pipefail
 
 version="${1:-0.0.0}"
@@ -30,7 +31,7 @@ cat >"$out" <<PLIST
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>LSMinimumSystemVersion</key><string>10.15</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleURLTypes</key>
   <array>

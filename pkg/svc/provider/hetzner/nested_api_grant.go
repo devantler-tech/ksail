@@ -192,7 +192,7 @@ func (p *Provider) RevokeNestedAPIPort(
 		return fmt.Errorf("%w: nested cluster name is required", ErrInvalidNestedAPIGrant)
 	}
 
-	_, err := p.ownedHostFirewall(ctx, hostCluster)
+	firewall, err := p.ownedHostFirewall(ctx, hostCluster)
 	if errors.Is(err, ErrHostFirewallNotFound) {
 		return nil
 	}
@@ -201,9 +201,19 @@ func (p *Provider) RevokeNestedAPIPort(
 		return err
 	}
 
+	firewallName := hostCluster + FirewallSuffix
+	if len(withoutNestedAPIGrant(firewall.Rules, nestedCluster)) == len(firewall.Rules) {
+		// A lock may protect a write whose result is not yet visible in the firewall rules.
+		// Use the locked path whenever we cannot confirm that there is no reservation.
+		lock, _, err := p.client.Firewall.GetByName(ctx, firewallRulesLockName(firewallName))
+		if err == nil && lock == nil {
+			return nil
+		}
+	}
+
 	return p.mutateFirewallRules(
 		ctx,
-		hostCluster+FirewallSuffix,
+		firewallName,
 		func(lock *firewallRulesLock) error {
 			firewall, err := p.ownedHostFirewall(ctx, hostCluster)
 			if errors.Is(err, ErrHostFirewallNotFound) {

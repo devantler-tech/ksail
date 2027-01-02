@@ -250,6 +250,7 @@ func (p *Provisioner) UpgradeKubernetes(
 	// dialTalosClientWithRetry rather than retrying the flow.
 	err = p.withKubernetesUpgradeProvider(
 		ctx, cpNodeIP, "kubernetes upgrade connect",
+		p.kubernetesEndpoint(ctx),
 		func(state k8s.UpgradeProvider) error {
 			_, _ = fmt.Fprintf(p.logWriter,
 				"  Upgrading Kubernetes to %s...\n", toVersion,
@@ -297,11 +298,10 @@ func (p *Provisioner) UpgradeKubernetes(
 
 // withKubernetesUpgradeProvider connects to the control-plane node at cpNodeIP and
 // runs action with the Talos SDK's Kubernetes upgrade provider for that connection.
-// The planner and the upgrade step share it, so both read the running version
-// through the same client.
+// An empty endpoint keeps the server address in the cluster's kubeconfig.
 func (p *Provisioner) withKubernetesUpgradeProvider(
 	ctx context.Context,
-	cpNodeIP, description string,
+	cpNodeIP, description, endpoint string,
 	action func(state k8s.UpgradeProvider) error,
 ) error {
 	talosClient, err := p.dialTalosClientWithRetry(ctx, cpNodeIP, description)
@@ -323,7 +323,7 @@ func (p *Provisioner) withKubernetesUpgradeProvider(
 	}{
 		ClientProvider: clientProvider,
 		K8sProvider: kubernetesUpgradeProvider(
-			p.newUpgradeKubernetesClient(clientProvider, p.kubernetesEndpoint(ctx)),
+			p.newUpgradeKubernetesClient(clientProvider, endpoint),
 		),
 	}
 	defer state.K8sClose() //nolint:errcheck
@@ -343,10 +343,33 @@ func (p *Provisioner) detectRunningKubernetesVersion(
 		return p.kubernetesVersionDetector(ctx, cpNodeIP)
 	}
 
+	var failures []error
+
+	for _, endpoint := range p.kubernetesVersionEndpoints(ctx, cpNodeIP) {
+		version, err := p.detectKubernetesVersionAtEndpoint(ctx, cpNodeIP, endpoint)
+		if err == nil {
+			return version, nil
+		}
+
+		failures = append(failures, err)
+
+		if ctx.Err() != nil {
+			break
+		}
+	}
+
+	return "", errors.Join(failures...)
+}
+
+func (p *Provisioner) detectKubernetesVersionAtEndpoint(
+	ctx context.Context,
+	cpNodeIP, endpoint string,
+) (string, error) {
 	var version string
 
 	err := p.withKubernetesUpgradeProvider(
 		ctx, cpNodeIP, "kubernetes version check",
+		endpoint,
 		func(state k8s.UpgradeProvider) error {
 			detected, err := k8s.DetectLowestVersion(
 				ctx,
@@ -417,44 +440,48 @@ func (p *Provisioner) GetCurrentVersions(
 // cluster actually runs, with a "v" prefix. It never falls back to the rendered
 // machine config: that keeps the version KSail first generated, so after an
 // automatic upgrade it lags the cluster and the planner would start the next
-// path from a version the cluster has already left (ksail#7412).
+// path from a version the cluster has already left (ksail#7412). The detector
+// reads the cluster-wide version through one control plane, so a failed read
+// can be retried through another control plane (ksail#9192).
 func (p *Provisioner) getLowestRunningKubernetesVersion(
 	ctx context.Context,
 	nodes []nodeWithRole,
 ) (string, error) {
-	var cpNodeIP string
+	var failures []error
 
-	for _, n := range nodes {
-		if n.Role == RoleControlPlane {
-			cpNodeIP = n.IP
-
-			break
+	for _, node := range nodes {
+		address := strings.TrimSpace(node.IP)
+		if node.Role != RoleControlPlane || address == "" {
+			continue
 		}
+
+		ctxErr := ctx.Err()
+		if ctxErr != nil {
+			return "", fmt.Errorf("getting Kubernetes version: %w", ctxErr)
+		}
+
+		version, err := p.detectRunningKubernetesVersion(ctx, address)
+
+		version = strings.TrimSpace(version)
+		if err == nil && version != "" {
+			return "v" + strings.TrimPrefix(version, "v"), nil
+		}
+
+		if err == nil {
+			err = clustererr.ErrVersionUndetermined
+		}
+
+		failures = append(failures, fmt.Errorf("control plane %s: %w", address, err))
 	}
 
-	if cpNodeIP == "" {
-		return "", fmt.Errorf(
-			"getting Kubernetes version: %w", clustererr.ErrNoControlPlaneNodes,
-		)
+	if len(failures) == 0 {
+		return "", fmt.Errorf("getting Kubernetes version: %w", clustererr.ErrNoControlPlaneNodes)
 	}
 
-	k8sVersion, err := p.detectRunningKubernetesVersion(ctx, cpNodeIP)
-	if err != nil {
-		return "", fmt.Errorf("getting Kubernetes version: %w", err)
-	}
-
-	k8sVersion = strings.TrimSpace(k8sVersion)
-	if k8sVersion == "" {
-		return "", fmt.Errorf(
-			"kubernetes version from the running cluster: %w", clustererr.ErrVersionUndetermined,
-		)
-	}
-
-	if k8sVersion[0] != 'v' {
-		k8sVersion = "v" + k8sVersion
-	}
-
-	return k8sVersion, nil
+	return "", fmt.Errorf(
+		"no control plane provided the running Kubernetes version: %w",
+		errors.Join(failures...),
+	)
 }
 
 // getLowestRunningTalosVersion returns the lowest (least-upgraded) running Talos

@@ -115,6 +115,17 @@ func runImagesCommand(
 	cfgManager *configmanager.ConfigManager,
 	outputFormat string,
 ) error {
+	var writeImages func(*cobra.Command, []string) error
+
+	switch strings.ToLower(outputFormat) {
+	case "json":
+		writeImages = outputJSON
+	case "plain", "":
+		writeImages = outputPlain
+	default:
+		return fmt.Errorf("%w: %s (valid: plain, json)", ErrUnknownOutputFormat, outputFormat)
+	}
+
 	clusterCfg, err := loadConfigSilently(cmd, cfgManager)
 	if err != nil {
 		return err
@@ -158,15 +169,7 @@ func runImagesCommand(
 	slices.Sort(images)
 	images = slices.Compact(images)
 
-	// Output based on format
-	switch strings.ToLower(outputFormat) {
-	case "json":
-		return outputJSON(cmd, images)
-	case "plain", "":
-		return outputPlain(cmd, images)
-	default:
-		return fmt.Errorf("%w: %s (valid: plain, json)", ErrUnknownOutputFormat, outputFormat)
-	}
+	return writeImages(cmd, images)
 }
 
 func outputPlain(cmd *cobra.Command, images []string) error {

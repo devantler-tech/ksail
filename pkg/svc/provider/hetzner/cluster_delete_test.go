@@ -23,18 +23,24 @@ func TestDeleteNodesWithAutoscaler(t *testing.T) {
 	t.Parallel()
 
 	for _, testCase := range []struct {
-		name       string
-		failWorker bool
+		name             string
+		failWorker       bool
+		attachedServerID int64
 	}{
 		{name: "waits for owned servers then pool servers before infrastructure"},
 		{name: "failed owned deletion leaves pools and infrastructure untouched", failWorker: true},
+		{
+			name:             "server attached on the fresh network read prevents network deletion",
+			attachedServerID: 42,
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
 			api := &clusterDeleteAPI{
-				actions:    make(map[int64]string),
-				failWorker: testCase.failWorker,
+				actions:          make(map[int64]string),
+				failWorker:       testCase.failWorker,
+				attachedServerID: testCase.attachedServerID,
 			}
 			prov := hetzner.NewProvider(newTestHcloudClient(t, api.start(t).URL))
 			err := prov.DeleteNodesWithAutoscaler(
@@ -50,6 +56,15 @@ func TestDeleteNodesWithAutoscaler(t *testing.T) {
 				assert.NotContains(t, api.actions, deletePoolServerID)
 				assert.False(t, api.infrastructureStarted)
 				assert.False(t, api.networkDeleted)
+
+				return
+			}
+
+			if testCase.attachedServerID != 0 {
+				assert.Equal(t, "success", api.actions[deletePoolServerID])
+				assert.NotContains(t, api.actions, testCase.attachedServerID)
+				assert.False(t, api.networkDeleted)
+				require.ErrorContains(t, err, "servers still attached")
 
 				return
 			}
@@ -71,7 +86,9 @@ type clusterDeleteAPI struct {
 	failWorker            bool
 	poolListed            bool
 	replacement           bool
+	attachedServerID      int64
 	infrastructureStarted bool
+	loadBalancersListed   bool
 	networkDeleted        bool
 }
 
@@ -89,10 +106,7 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 	mux.HandleFunc("DELETE /servers/{id}", api.deleteServer(t))
 	mux.HandleFunc("GET /actions", api.finishAction(t))
 	mux.HandleFunc("GET /networks", func(writer http.ResponseWriter, _ *http.Request) {
-		writeJSONResponse(t, writer, schema.NetworkListResponse{Networks: []schema.Network{{
-			ID: autoscalerNetworkID, Name: autoscalerTestNetwork,
-			Labels: hetzner.ResourceLabels(autoscalerTestCluster),
-		}}})
+		writeJSONResponse(t, writer, api.networkList())
 	})
 	mux.HandleFunc("DELETE /networks/{id}", func(writer http.ResponseWriter, _ *http.Request) {
 		assert.Equal(
@@ -115,6 +129,7 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 			}
 
 			api.infrastructureStarted = true
+			api.loadBalancersListed = api.loadBalancersListed || resource == "load_balancers"
 
 			writeJSONResponse(t, writer, map[string][]any{resource: {}})
 		})
@@ -130,6 +145,19 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 	t.Cleanup(srv.Close)
 
 	return srv
+}
+
+func (api *clusterDeleteAPI) networkList() schema.NetworkListResponse {
+	network := schema.Network{
+		ID: autoscalerNetworkID, Name: autoscalerTestNetwork,
+		Labels: hetzner.ResourceLabels(autoscalerTestCluster),
+	}
+	// Only the fresh read after load balancer discovery reports the survivor.
+	if api.loadBalancersListed && api.attachedServerID != 0 {
+		network.Servers = []int64{api.attachedServerID}
+	}
+
+	return schema.NetworkListResponse{Networks: []schema.Network{network}}
 }
 
 func (api *clusterDeleteAPI) deleteServer(t *testing.T) http.HandlerFunc {

@@ -140,6 +140,28 @@ func TestImagesCmdAcceptsValidOutputFormats(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Uses t.Chdir which is incompatible with parallel tests.
+func TestImagesCmdRejectsInvalidOutputBeforeLoadingConfig(t *testing.T) {
+	tempDir := t.TempDir()
+	require.NoError(
+		t,
+		os.WriteFile(filepath.Join(tempDir, "ksail.yaml"), []byte("spec: [\n"), 0o600),
+	)
+	t.Chdir(tempDir)
+
+	cmd := workload.NewImagesCmd()
+
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	cmd.SetArgs([]string{"--output=yaml"})
+
+	err := cmd.Execute()
+	require.ErrorIs(t, err, workload.ErrUnknownOutputFormat)
+	require.ErrorContains(t, err, "plain")
+	require.ErrorContains(t, err, "json")
+}
+
 func TestErrUnknownOutputFormatIsSentinelError(t *testing.T) {
 	t.Parallel()
 

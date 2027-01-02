@@ -71,7 +71,25 @@ fi
 
 umask 077
 private_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/ksail-eks-upgrade.XXXXXX")"
-trap 'rm -rf "$private_dir"' EXIT
+update_pid=
+
+stop_trial_update() {
+	if [[ -n "$update_pid" ]]; then
+		# GNU timeout forwards TERM to the update and bounds how long it may take to stop.
+		kill -TERM "$update_pid" 2>/dev/null || true
+		wait "$update_pid" || true
+	fi
+}
+
+wait_for_trial_update() {
+	local status=0
+	update_pid="$1"
+	wait "$update_pid" || status=$?
+	update_pid=
+	return "$status"
+}
+
+trap 'stop_trial_update; rm -rf "$private_dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 cd "$KSAIL_EKS_WORKDIR"
@@ -126,14 +144,15 @@ jq -e '.Credentials | {Version:1,AccessKeyId,SecretAccessKey,SessionToken,Expira
 
 # Use the same real session without expiry metadata for the negative control.
 # A rejection for any other reason does not establish the lifetime guard.
-if (
+(
 	export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 	AWS_ACCESS_KEY_ID="$(jq -r .AccessKeyId "$KSAIL_EKS_TRIAL_CREDENTIALS")"
 	AWS_SECRET_ACCESS_KEY="$(jq -r .SecretAccessKey "$KSAIL_EKS_TRIAL_CREDENTIALS")"
 	AWS_SESSION_TOKEN="$(jq -r .SessionToken "$KSAIL_EKS_TRIAL_CREDENTIALS")"
 	unset AWS_PROFILE AWS_DEFAULT_PROFILE
-	timeout 5m ksail cluster update --kubernetes-version "$to" --yes
-) >"$private_dir/rejected.log" 2>&1; then
+	exec timeout --kill-after=5s 5m ksail cluster update --kubernetes-version "$to" --yes
+) >"$private_dir/rejected.log" 2>&1 &
+if wait_for_trial_update "$!"; then
 	fail 'Upgrade unexpectedly accepted temporary credentials without expiry metadata.'
 fi
 grep -Fq 'EKS upgrade credentials must remain valid through the bounded wait plus one minute' \
@@ -158,7 +177,8 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOK
 	AWS_DEFAULT_PROFILE AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE \
 	AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
 
-timeout 70m ksail cluster update --kubernetes-version "$to" --yes ||
+timeout --kill-after=5s 70m ksail cluster update --kubernetes-version "$to" --yes &
+wait_for_trial_update "$!" ||
 	fail 'EKS control-plane upgrade failed or timed out.'
 assert_cluster "$to"
 after_updates="$(updates)" || fail 'Cannot inventory EKS updates after the upgrade.'
@@ -173,7 +193,8 @@ aws eks describe-update --name "$KSAIL_EKS_CLUSTER_NAME" --region "$AWS_REGION" 
 	' >/dev/null || fail 'AWS did not confirm the exact version update succeeded.'
 [[ "$(timeout 2m kubectl get --raw /readyz)" == ok ]] || fail 'Upgraded Kubernetes API is not ready.'
 
-timeout 5m ksail cluster update --kubernetes-version "$to" --yes ||
+timeout --kill-after=5s 5m ksail cluster update --kubernetes-version "$to" --yes &
+wait_for_trial_update "$!" ||
 	fail 'Repeated EKS upgrade check failed or timed out.'
 assert_cluster "$to"
 [[ "$(updates)" == "$after_updates" ]] || fail 'Repeating the target submitted another AWS update.'

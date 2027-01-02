@@ -26,6 +26,17 @@ const maxConcurrentContainerOps = 3
 // dockerStartCleanupTimeout bounds removal of a newly created container after a failed start.
 const dockerStartCleanupTimeout = 30 * time.Second
 
+// prepareDockerScaleUp selects and checks the image once, before the update can
+// remove nodes of either role. New nodes must use the image that passed this check.
+func (p *Provisioner) prepareDockerScaleUp(ctx context.Context, clusterName string) error {
+	err := p.useRunningImage(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	return CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+}
+
 // scaleDockerByRole adjusts the number of Docker nodes for the given role.
 // Scale-up: creates new containers with proper Talos config and static IPs.
 // Scale-down: removes etcd members (for control-plane) then stops and removes containers (highest-index first).
@@ -84,8 +95,9 @@ func (r nodeRemovalResult) logLine(role string) string {
 
 // nodeSpec holds the pre-calculated name and IP for a node to be created.
 type nodeSpec struct {
-	name string
-	ip   netip.Addr
+	name  string
+	ip    netip.Addr
+	ports publishedPorts
 }
 
 // addDockerNodes creates new Talos Docker containers for the given role.
@@ -98,16 +110,6 @@ func (p *Provisioner) addDockerNodes(
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
-	err := p.useRunningImage(ctx, clusterName)
-	if err != nil {
-		return err
-	}
-
-	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
-	if err != nil {
-		return err
-	}
-
 	existing, err := p.listDockerNodesByRole(ctx, clusterName, role)
 	if err != nil {
 		return fmt.Errorf("failed to list %s nodes: %w", role, err)
@@ -125,25 +127,19 @@ func (p *Provisioner) addDockerNodes(
 		return fmt.Errorf("%w: %s", ErrNoConfigForRole, role)
 	}
 
-	// For worker nodes, fetch the control-plane count once upfront to avoid
-	// querying the Docker API on every loop iteration during IP calculation.
-	cpCount := p.options.ControlPlaneNodes
-
-	if role != RoleControlPlane {
-		cpNodes, countErr := p.countDockerRole(
-			ctx, clusterName, RoleControlPlane,
-		)
-		if countErr == nil {
-			cpCount = cpNodes
-		}
-	}
-
 	// Pre-calculate all node names and IPs sequentially before parallelizing creation.
 	specs, err := preCalculateNodeSpecs(
-		cidr, clusterName, role, indices, cpCount,
+		cidr, clusterName, role, indices, p.dockerControlPlaneCount(ctx, clusterName, role),
 	)
 	if err != nil {
 		return err
+	}
+
+	if role == RoleControlPlane {
+		err = p.prepareDockerControlPlanes(ctx, clusterName, existing, specs)
+		if err != nil {
+			return err
+		}
 	}
 
 	results, err := p.createNodesInParallel(ctx, clusterName, role, specs, config)
@@ -152,6 +148,41 @@ func (p *Provisioner) addDockerNodes(
 	}
 
 	return p.recordAndWaitForNewDockerNodes(ctx, results, specs, role, result)
+}
+
+// dockerControlPlaneCount returns the number of control planes that precede a new node's
+// address. For worker nodes, it asks Docker once upfront to avoid a query on every loop
+// iteration during IP calculation.
+func (p *Provisioner) dockerControlPlaneCount(
+	ctx context.Context,
+	clusterName, role string,
+) int {
+	if role != RoleControlPlane {
+		count, err := p.countDockerRole(ctx, clusterName, RoleControlPlane)
+		if err == nil {
+			return count
+		}
+	}
+
+	return p.options.ControlPlaneNodes
+}
+
+// prepareDockerControlPlanes frees the etcd slots of the new control planes and gives the
+// first one the published ports of a lost one.
+func (p *Provisioner) prepareDockerControlPlanes(
+	ctx context.Context,
+	clusterName string,
+	existing []container.Summary,
+	specs []nodeSpec,
+) error {
+	err := p.reconcileDockerEtcdSlots(ctx, clusterName, existing, specs)
+	if err != nil || len(specs) == 0 {
+		return err
+	}
+
+	specs[0].ports, err = p.replacementPorts(ctx, clusterName, existing)
+
+	return err
 }
 
 // recordAndWaitForNewDockerNodes records each container-creation outcome, then —
@@ -257,7 +288,7 @@ func (p *Provisioner) createNodesInParallel(
 
 	for idx, spec := range specs {
 		group.Go(func() error {
-			createErr := p.createTalosContainer(ctx, clusterName, spec.name, role, spec.ip, config)
+			createErr := p.createTalosContainer(ctx, clusterName, role, spec, config)
 			results[idx] = nodeCreationResult{name: spec.name, ip: spec.ip, err: createErr}
 
 			return nil // errors collected in results; don't cancel sibling goroutines
@@ -417,8 +448,8 @@ func (p *Provisioner) collectResults(
 // volumes, seccomp:unconfined, and a static IP on the cluster network.
 func (p *Provisioner) createTalosContainer(
 	ctx context.Context,
-	clusterName, nodeName, role string,
-	nodeIP netip.Addr,
+	clusterName, role string,
+	spec nodeSpec,
 	config talosconfig.Provider,
 ) error {
 	cfgStr, err := config.EncodeString()
@@ -432,9 +463,10 @@ func (p *Provisioner) createTalosContainer(
 	}
 
 	containerConfig := &container.Config{
-		Hostname: nodeName,
-		Image:    p.options.TalosImage,
-		Env:      env,
+		Hostname:     spec.name,
+		Image:        p.options.TalosImage,
+		Env:          env,
+		ExposedPorts: spec.ports.exposed,
 		Labels: map[string]string{
 			LabelTalosOwned:       labelValueTrue,
 			LabelTalosClusterName: clusterName,
@@ -443,20 +475,20 @@ func (p *Provisioner) createTalosContainer(
 	}
 
 	hostConfig := buildTalosHostConfig(p.options.TalosImage)
-
+	hostConfig.PortBindings = spec.ports.bindings
 	networkConfig := &network.NetworkingConfig{
 		EndpointsConfig: map[string]*network.EndpointSettings{
 			clusterName: {
 				NetworkID: clusterName,
 				IPAMConfig: &network.EndpointIPAMConfig{
-					IPv4Address: nodeIP.String(),
+					IPv4Address: spec.ip.String(),
 				},
 			},
 		},
 	}
 
 	resp, err := p.dockerClient.ContainerCreate(ctx, containerConfig, hostConfig,
-		networkConfig, nil, nodeName)
+		networkConfig, nil, spec.name)
 	if err != nil {
 		return fmt.Errorf("failed to create container: %w", err)
 	}

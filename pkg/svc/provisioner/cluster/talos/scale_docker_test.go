@@ -3,7 +3,10 @@ package talosprovisioner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,7 +53,7 @@ func TestRemoveDockerNodes_ControlPlaneCleanupFailurePreservesContainers(t *test
 						},
 					},
 				}, nil)
-			mockClient.On("ContainerInspect", mock.Anything, "cp-1").
+			mockClient.On("ContainerInspect", mock.Anything, mock.Anything).
 				Return(container.InspectResponse{}, nil).Maybe()
 			mockClient.On("ContainerStop", mock.Anything, mock.Anything, mock.Anything).
 				Return(nil).Maybe()
@@ -110,9 +113,19 @@ func newScaleProvisioner(
 ) *talosprovisioner.Provisioner {
 	t.Helper()
 
+	return newScaleProvisionerWithOptions(t, mockClient, talosprovisioner.NewOptions())
+}
+
+func newScaleProvisionerWithOptions(
+	t *testing.T,
+	mockClient *docker.MockAPIClient,
+	options *talosprovisioner.Options,
+) *talosprovisioner.Provisioner {
+	t.Helper()
+
 	configs := createTestTalosConfigs(t, "scale-cluster")
 
-	return talosprovisioner.NewProvisioner(configs, talosprovisioner.NewOptions()).
+	return talosprovisioner.NewProvisioner(configs, options).
 		WithDockerClient(mockClient).
 		WithLogWriter(io.Discard).
 		// Stub the post-create Talos API reachability wait: mock-created containers
@@ -133,7 +146,7 @@ func loadConfigs(t *testing.T) *talosconfigmanager.Configs {
 }
 
 // scaleDockerClient answers the lookups of one scale-up: the networks, the Docker
-// host and the nodes that already exist.
+// host and the existing nodes with the image they run.
 func scaleDockerClient(
 	t *testing.T,
 	networks map[string]string,
@@ -141,9 +154,34 @@ func scaleDockerClient(
 ) *docker.MockAPIClient {
 	t.Helper()
 
+	return scaleDockerClientWith(t, networks, func(*container.Summary) {}, nodes...)
+}
+
+// scaleDockerClientWith is scaleDockerClient with a change to every existing node.
+func scaleDockerClientWith(
+	t *testing.T,
+	networks map[string]string,
+	change func(node *container.Summary),
+	nodes ...string,
+) *docker.MockAPIClient {
+	t.Helper()
+
 	existing := make([]container.Summary, 0, len(nodes))
 	for _, name := range nodes {
-		existing = append(existing, container.Summary{Names: []string{"/scale-cluster-" + name}})
+		index, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+		require.NoError(t, err)
+
+		existing = append(existing, container.Summary{
+			ID:    name,
+			Names: []string{"/scale-cluster-" + name},
+			Image: talosconfigmanager.DefaultTalosImage,
+			NetworkSettings: &container.NetworkSettingsSummary{
+				Networks: map[string]*network.EndpointSettings{
+					"scale-cluster": {IPAddress: fmt.Sprintf("10.5.3.%d", index+1)},
+				},
+			},
+		})
+		change(&existing[len(existing)-1])
 	}
 
 	client := docker.NewMockAPIClient(t)
@@ -206,6 +244,22 @@ func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 	assert.Empty(t, result.FailedChanges, "expected no failed changes")
 }
 
+func dockerEtcdFixtureForNodes(t *testing.T, nodes []string) *dockerEtcdFixture {
+	t.Helper()
+
+	fixture := &dockerEtcdFixture{leader: 1}
+
+	for i, name := range nodes {
+		slot, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+		require.NoError(t, err)
+
+		address := fmt.Sprintf("10.5.3.%d", slot+1)
+		fixture.members = append(fixture.members, dockerEtcdTestMember(uint64(i+1), name, address))
+	}
+
+	return fixture
+}
+
 func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 	t.Parallel()
 
@@ -235,8 +289,13 @@ func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 				Return(nil).
 				Once()
 
+			fixture := dockerEtcdFixtureForNodes(t, testCase.nodes)
 			result := clusterupdate.NewEmptyUpdateResult()
-			err := newScaleProvisioner(t, client).AddDockerNodesForTest(
+			provisioner := newScaleProvisioner(
+				t,
+				client,
+			).WithDockerEtcdClientFactoryForTest(fixture.open)
+			err := provisioner.AddDockerNodesForTest(
 				t.Context(), "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
 			)
 			require.NoError(t, err)

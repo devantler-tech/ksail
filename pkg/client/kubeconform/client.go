@@ -154,15 +154,19 @@ func (c *Client) validateData(
 	return c.validateWithRetry(ctx, func() error {
 		kubeValidator.forgetRefusals()
 
-		results := make([]validator.Result, 0, len(documents))
+		var attempt validationAttempt
+
 		for _, document := range documents {
 			if ctx.Err() != nil {
 				return fmt.Errorf("%w", ctx.Err())
 			}
 
-			results = append(results, kubeValidator.ValidateWithContext(
+			results := kubeValidator.ValidateWithContext(
 				ctx, sourceName, io.NopCloser(bytes.NewReader(document)),
-			)...)
+			)
+			for _, result := range results {
+				attempt.record(result, opts)
+			}
 		}
 
 		// A cancelled run stops in the middle of a document, so its results are incomplete.
@@ -170,10 +174,29 @@ func (c *Client) validateData(
 			return fmt.Errorf("%w", ctx.Err())
 		}
 
-		opts.Unchecked.add(results, opts.SkipKinds)
+		opts.Unchecked.add(attempt.unchecked)
 
-		return c.processResults(results, opts.Attribution)
+		return processResults(attempt.failures)
 	})
+}
+
+// validationAttempt keeps only the findings and unchecked identities needed after
+// a document's results, including the original resource bytes, can be released.
+type validationAttempt struct {
+	failures  []string
+	unchecked []resource.Signature
+}
+
+func (a *validationAttempt) record(result validator.Result, opts *ValidationOptions) {
+	switch {
+	case result.Status == validator.Invalid || result.Status == validator.Error:
+		a.failures = append(a.failures, formatFailure(result, opts.Attribution))
+	case result.Status == validator.Skipped && opts.Unchecked != nil:
+		sig, err := signature(result.Resource)
+		if err == nil && !isSkippedKind(opts.SkipKinds, sig) {
+			a.unchecked = append(a.unchecked, *sig)
+		}
+	}
 }
 
 // splitDocumentsForValidation reads a YAML stream into stable, non-empty
@@ -222,26 +245,11 @@ func (c *Client) validateWithRetry(ctx context.Context, validate func() error) e
 	)
 }
 
-// processResults processes validation results and returns an error if validation failed.
-// Error details are included in the returned error message (not written to stderr)
-// to avoid interleaving with ProgressGroup's ANSI output.
-// Each failing resource's identity (Kind/Namespace/Name) is prefixed to its detail so
-// that, when validating a stream of many manifests (e.g. a whole Kustomize + Helm render),
-// the message points at the offending resource instead of surfacing a bare schema error.
-// The caller is responsible for including any file/source context in the wrapping error.
-// attribution optionally maps a resource identity to a source descriptor so a failure
-// can be traced to the layer that produced it (see formatFailure); a nil map is fine.
-func (c *Client) processResults(results []validator.Result, attribution map[string]string) error {
-	var errDetails []string
-
-	for _, res := range results {
-		if res.Status == validator.Invalid || res.Status == validator.Error {
-			errDetails = append(errDetails, formatFailure(res, attribution))
-		}
-	}
-
-	if len(errDetails) > 0 {
-		return fmt.Errorf("%w: %s", ErrValidationFailed, strings.Join(errDetails, "; "))
+// processResults joins findings in resource order. The returned error carries the
+// details so the caller can report them together with the file or source context.
+func processResults(failures []string) error {
+	if len(failures) > 0 {
+		return fmt.Errorf("%w: %s", ErrValidationFailed, strings.Join(failures, "; "))
 	}
 
 	return nil

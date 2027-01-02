@@ -24,6 +24,18 @@ var (
 	ErrFloatingIPMissingForControlPlaneConfig = errors.New(
 		"cluster-owned floating IP missing before control-plane config apply",
 	)
+	// ErrFloatingIPReconcileBeforeReboot requires the API endpoint to be settled
+	// in a separate update before workers reboot with the desired configuration.
+	ErrFloatingIPReconcileBeforeReboot = errors.New(
+		"apply the floating IP change in a separate update before applying changes that require a reboot",
+	)
+	// ErrEmptyTalosBootIdentity prevents starting a reboot without a baseline.
+	ErrEmptyTalosBootIdentity = errors.New("empty boot identity returned by Talos")
+	// ErrTalosStagedConfigInactive stops a rolling update when the rebooted node
+	// did not activate its staged machine config.
+	ErrTalosStagedConfigInactive = errors.New(
+		"staged machine config remained inactive after the Talos reboot",
+	)
 	// ErrPrivateNetworkUnreachable is returned when KSail cannot reach an IPv4-less
 	// Hetzner node's Talos API over the private network — typically because KSail has
 	// no route into the private network or the node lacks egress.

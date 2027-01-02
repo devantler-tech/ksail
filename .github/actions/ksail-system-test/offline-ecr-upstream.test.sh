@@ -84,6 +84,15 @@ PATH="$fixture/bin:$PATH" FAKE_DOCKER_STATE="$fixture/docker-state" \
 	exit 1
 }
 
+PATH="$fixture/bin:$PATH" FAKE_DOCKER_STATE="$fixture/docker-state" \
+	GITHUB_OUTPUT="$fixture/docker-hub-output" GITHUB_RUN_ID=17 GITHUB_RUN_ATTEMPT=2 \
+	bash "$subject" start docker-hub
+grep -Fxq "remote-url=$offline_url" "$fixture/docker-hub-output"
+grep -Fxq 'container-name=ksail-docker-hub-offline-17-2' "$fixture/docker-hub-output"
+PATH="$fixture/bin:$PATH" FAKE_DOCKER_STATE="$fixture/docker-state" \
+	bash "$subject" stop ksail-docker-hub-offline-17-2
+test ! -e "$fixture/docker-state"
+
 # A failed output handoff must also release the bound port and container.
 mkdir "$fixture/output-dir"
 if PATH="$fixture/bin:$PATH" FAKE_DOCKER_STATE="$fixture/docker-state" \
@@ -97,4 +106,4 @@ fi
 	exit 1
 }
 
-echo 'PASS: offline ECR fallback uses a reachable empty local registry'
+echo 'PASS: offline registry fixtures provide and clean up empty local upstreams'

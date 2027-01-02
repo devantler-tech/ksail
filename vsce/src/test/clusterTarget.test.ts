@@ -112,6 +112,10 @@ const applied = "cluster update --name dev --provider hetzner";
 const shown = `${applied} --dry-run`;
 const asked = 'Update cluster "dev" on hetzner';
 
+async function previewChanges(output = "changes") {
+  return { output, checkConfig: async () => undefined };
+}
+
 /** Run an update and record its steps. */
 async function updating(answer: string | undefined, previewError?: Error, answeredAfterMinutes = 1, output = "changes") {
   const steps: string[] = [];
@@ -120,7 +124,7 @@ async function updating(answer: string | undefined, previewError?: Error, answer
     preview: async (args) => {
       steps.push(args.join(" "));
       if (previewError) { throw previewError; }
-      return output;
+      return previewChanges(output);
     },
     ask: async (question) => {
       steps.push(question.split("?")[0]);
@@ -142,14 +146,65 @@ test("the question names what an update on Hetzner can delete", async () => {
   const questions: string[] = [];
   for (const target of [onHetzner, onDocker]) {
     await updateAfterPreview(target, {
-      preview: () => Promise.resolve("changes"),
+      preview: () => previewChanges(),
       ask: async (question) => { questions.push(question); return undefined; },
       apply: () => Promise.resolve(),
     });
   }
   assert.match(questions[0], /delete and replace the autoscaler's servers/);
   assert.doesNotMatch(questions[1], /autoscaler/);
-  assert.match(questions[1], /refuses to recreate .* but it can upgrade versions first/);
+  for (const question of questions) {
+    assert.match(question, /Review the KSail plan for node restarts and version changes/);
+    assert.doesNotMatch(question, /even for changes shown as in-place/);
+    const terminalWarning = question.split(". ").find((sentence) => /\bterminal\b/.test(sentence));
+    assert.ok(terminalWarning, "the question explains which changes need a terminal");
+    assert.match(terminalWarning, /recreat.*wip.*(?:reduc|lower)/);
+    assert.match(question, /(?:upgrade versions|version upgrades|version changes)[^.]*before[^.]*refus/i);
+  }
+});
+
+test("the update question warns only for unknown-state preview summaries", async (t) => {
+  const cases = [
+    {
+      name: "mixed changes and unknown components",
+      output: "🔍 Change summary\r\n\x1b[34mℹ Detected 2 configuration change(s); 1 component(s) have an unknown baseline (current cluster state could not be read):\r\n\x1b[0m",
+      warns: true,
+    },
+    {
+      name: "unknown components only",
+      output: "🔍 Change summary\nℹ Current cluster state could not be read; 3 component(s) shown as Unknown:\n",
+      warns: true,
+    },
+    {
+      name: "ordinary changes",
+      output: "🔍 Change summary\nℹ Detected 2 configuration changes:\n",
+      warns: false,
+    },
+    {
+      name: "unrelated text about unknown components",
+      output: "ℹ Current cluster state could not be read; 3 component(s) shown as Unknown: see logs\n" +
+        "  Current cluster state could not be read; 3 component(s) shown as Unknown:\n",
+      warns: false,
+    },
+  ];
+  const warning = /KSail could not verify some components/;
+
+  for (const { name, output, warns } of cases) {
+    await t.test(name, async () => {
+      const questions: string[] = [];
+      await updateAfterPreview(onDocker, {
+        preview: () => previewChanges(output),
+        ask: async (question) => { questions.push(question); return undefined; },
+        apply: () => assert.fail("the preview was applied without approval"),
+      });
+      assert.equal(questions.length, 1);
+      if (warns) {
+        assert.match(questions[0], warning);
+      } else {
+        assert.doesNotMatch(questions[0], warning);
+      }
+    });
+  }
 });
 
 test("an update that the user does not confirm changes nothing", async () => {
@@ -186,20 +241,101 @@ test("only the last preview can be confirmed, and two never run at once", async 
   const applied: string[] = [];
   const apply = async (args: string[]) => { applied.push(args.join(" ")); };
   const second = () => updateAfterPreview(onDocker, {
-    preview: () => Promise.resolve("changes"), ask: () => Promise.resolve("Update"), apply,
+    preview: () => previewChanges(), ask: () => Promise.resolve("Update"), apply,
   });
 
   await updateAfterPreview(onHetzner, {
-    preview: async () => { await assert.rejects(second(), /already checking/); return "changes"; },
+    preview: async () => { await assert.rejects(second(), /already checking/); return previewChanges(); },
     ask: () => Promise.resolve(undefined),
     apply,
   });
   assert.deepEqual(applied, []);
 
   await assert.rejects(updateAfterPreview(onHetzner, {
-    preview: () => Promise.resolve("changes"),
+    preview: () => previewChanges(),
     ask: async () => { await second(); return "Update"; },
     apply,
   }), /newer check/);
   assert.deepEqual(applied, ["cluster update --name dev --provider docker"]);
+});
+
+const confirmedUpdate = {
+  preview: () => previewChanges(),
+  ask: () => Promise.resolve("Update"),
+};
+
+test("a newer preview supersedes a confirmation during the config check", async () => {
+  let confirmed = false;
+  await assert.rejects(updateAfterPreview(onHetzner, {
+    preview: async () => ({
+      output: "changes",
+      checkConfig: async () => {
+        if (confirmed) {
+          await updateAfterPreview(onDocker, {
+            preview: confirmedUpdate.preview,
+            ask: () => Promise.resolve(undefined),
+            apply: () => assert.fail("the newer preview was not confirmed"),
+          });
+        }
+      },
+    }),
+    ask: async () => { confirmed = true; return "Update"; },
+    apply: () => assert.fail("the older preview was superseded"),
+  }), /newer check/);
+});
+
+test("an update in progress blocks previewing the same cluster regardless of provider case", async () => {
+  const duplicateSteps = {
+    ...confirmedUpdate,
+    preview: () => assert.fail("the duplicate update started a preview"),
+    apply: () => assert.fail("the duplicate update started applying"),
+  };
+
+  await updateAfterPreview(onHetzner, {
+    ...confirmedUpdate,
+    apply: async () => {
+      for (const provider of [onHetzner.provider, "Hetzner"]) {
+        await assert.rejects(
+          updateAfterPreview({ ...onHetzner, provider }, duplicateSteps),
+          /update is already running/
+        );
+      }
+    },
+  });
+
+  const { steps, run } = await updating("Update");
+  await run;
+  assert.deepEqual(steps, [shown, asked, applied]);
+});
+
+test("an update in progress allows updates with a different provider or cluster name", async () => {
+  const commands: string[] = [];
+
+  await updateAfterPreview(onHetzner, {
+    ...confirmedUpdate,
+    apply: async () => {
+      for (const target of [onDocker, other]) {
+        await updateAfterPreview(target, {
+          ...confirmedUpdate,
+          apply: async (args) => { commands.push(args.join(" ")); },
+        });
+      }
+    },
+  });
+
+  assert.deepEqual(commands, [
+    "cluster update --name dev --provider docker",
+    "cluster update --name dev-eu --provider hetzner",
+  ]);
+});
+
+test("an update can be retried after applying fails", async () => {
+  await assert.rejects(updateAfterPreview(onHetzner, {
+    ...confirmedUpdate,
+    apply: () => Promise.reject(new Error("update failed")),
+  }), /update failed/);
+
+  const { steps, run } = await updating("Update");
+  await run;
+  assert.deepEqual(steps, [shown, asked, applied]);
 });

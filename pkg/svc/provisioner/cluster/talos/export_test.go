@@ -73,6 +73,18 @@ func RunningImageMatchesTargetForTest(
 // EtcdMembershipClientForTest exposes the membership transport boundary.
 type EtcdMembershipClientForTest = etcdMembershipClient
 
+// DockerEtcdClientForTest exposes observation and removal for Docker recovery tests.
+type DockerEtcdClientForTest = dockerEtcdClient
+
+// WithDockerEtcdClientFactoryForTest injects the authenticated Docker etcd transport.
+func (p *Provisioner) WithDockerEtcdClientFactoryForTest(
+	factory func(context.Context, string) (DockerEtcdClientForTest, error),
+) *Provisioner {
+	p.dockerEtcdClientFactory = factory
+
+	return p
+}
+
 // WithEtcdClientFactoryForTest injects an offline membership RPC client.
 func (p *Provisioner) WithEtcdClientFactoryForTest(
 	factory func(context.Context, string) (EtcdMembershipClientForTest, error),
@@ -124,6 +136,22 @@ var ErrManagedNodeAnnotationKeysExpectedJSONArrayForTest = errManagedNodeAnnotat
 // NodeWithRoleForTest is the exported alias of nodeWithRole for testing.
 type NodeWithRoleForTest = nodeWithRole
 
+// DockerNodesByRoleForTest exposes Docker node inventory for testing.
+func (p *Provisioner) DockerNodesByRoleForTest(
+	ctx context.Context,
+	clusterName string,
+) ([]NodeWithRoleForTest, error) {
+	return p.getDockerNodesByRole(ctx, clusterName)
+}
+
+// RestartDockerNodeForTest exposes the Docker rolling reboot operation for testing.
+func (p *Provisioner) RestartDockerNodeForTest(
+	ctx context.Context,
+	node NodeWithRoleForTest,
+) error {
+	return p.restartDockerNode(ctx, node)
+}
+
 // CountNodeRolesForTest exposes countNodeRoles for unit testing.
 func CountNodeRolesForTest(nodes []NodeWithRoleForTest) (int32, int32) {
 	return countNodeRoles(nodes)
@@ -149,13 +177,18 @@ func AvailableNodeIndicesForTest(names []string, prefix string, count int) []int
 	return availableNodeIndices(names, prefix, count)
 }
 
-// AddDockerNodesForTest exposes addDockerNodes for unit testing.
+// AddDockerNodesForTest exercises the scale-up preflight and creation for one role.
 func (p *Provisioner) AddDockerNodesForTest(
 	ctx context.Context,
 	clusterName, role string,
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
+	err := p.prepareDockerScaleUp(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
 	return p.addDockerNodes(ctx, clusterName, role, count, result)
 }
 
@@ -676,6 +709,17 @@ func AutoscalerRebootRequiredForTest(diff *clusterupdate.UpdateResult) bool {
 	return autoscalerRebootRequired(diff)
 }
 
+// ApplyUpdateChangesForTest runs the production apply sequence with a supplied plan.
+func (p *Provisioner) ApplyUpdateChangesForTest(
+	ctx context.Context,
+	clusterName string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	diff, result *clusterupdate.UpdateResult,
+	opts clusterupdate.UpdateOptions,
+) (*clusterupdate.UpdateResult, error) {
+	return p.applyUpdateChanges(ctx, clusterName, oldSpec, newSpec, diff, result, opts)
+}
+
 // UpdateApplyStepNamesForTest returns the ordered names of the post-PrepareUpdate
 // apply steps, so tests can assert the step ordering (notably that the autoscaler
 // baseline refresh runs before static-node scaling — #5219) without driving a
@@ -707,13 +751,26 @@ func (p *Provisioner) RunUpdateApplyStepForTest(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	diff, result *clusterupdate.UpdateResult,
 ) error {
+	return p.RunUpdateApplyStepWithOptionsForTest(
+		ctx, name, clusterName, oldSpec, newSpec, diff, result, clusterupdate.UpdateOptions{},
+	)
+}
+
+// RunUpdateApplyStepWithOptionsForTest runs one named apply step with explicit update options.
+func (p *Provisioner) RunUpdateApplyStepWithOptionsForTest(
+	ctx context.Context,
+	name, clusterName string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	diff, result *clusterupdate.UpdateResult,
+	opts clusterupdate.UpdateOptions,
+) error {
 	steps := p.updateApplySteps(
 		clusterName,
 		oldSpec,
 		newSpec,
 		diff,
 		result,
-		clusterupdate.UpdateOptions{},
+		opts,
 	)
 
 	for _, step := range steps {

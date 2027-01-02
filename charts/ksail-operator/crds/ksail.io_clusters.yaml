@@ -847,6 +847,7 @@ spec:
                           APIs are open to the entire internet (0.0.0.0/0 and ::/0). Applied to both the Hetzner
                           Cloud Firewall and the Talos OS-level ingress firewall for defense-in-depth.
                           Talos nodes retain access to both APIs over the private cluster network.
+                          Pods on the default pod network retain access to the Kubernetes API.
                           For Vanilla and K3s on Hetzner, whose nodes are bootstrapped over SSH, the same list
                           also gates SSH (22) and the Kubernetes API (6443), so the address of the machine running
                           ksail must be included.

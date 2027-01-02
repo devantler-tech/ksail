@@ -3,23 +3,34 @@ package talosprovisioner_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
+	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/system"
+	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 const talosImage = "ghcr.io/siderolabs/talos:"
@@ -35,7 +46,7 @@ func clusterRunning(t *testing.T, images ...string) *docker.MockAPIClient {
 			Image:  image,
 			Labels: map[string]string{"talos.type": "controlplane"},
 			NetworkSettings: &container.NetworkSettingsSummary{
-				Networks: map[string]*network.EndpointSettings{"test": {IPAddress: "192.0.2.1"}},
+				Networks: map[string]*network.EndpointSettings{"test": {IPAddress: "127.0.0.1"}},
 			},
 		})
 	}
@@ -44,6 +55,50 @@ func clusterRunning(t *testing.T, images ...string) *docker.MockAPIClient {
 	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(nodes, nil)
 
 	return client
+}
+
+type talosVersionServer struct {
+	machine.UnimplementedMachineServiceServer
+
+	tag string
+}
+
+func (s *talosVersionServer) Version(
+	context.Context,
+	*emptypb.Empty,
+) (*machine.VersionResponse, error) {
+	return &machine.VersionResponse{
+		Messages: []*machine.Version{{Version: &machine.VersionInfo{Tag: s.tag}}},
+	}, nil
+}
+
+func serveTalosVersion(
+	t *testing.T,
+	configs *talosconfigmanager.Configs,
+	tag string,
+) (string, string) {
+	t.Helper()
+
+	api := grpc.NewServer()
+	machine.RegisterMachineServiceServer(api, &talosVersionServer{tag: tag})
+	t.Cleanup(api.Stop)
+
+	server := httptest.NewUnstartedServer(api)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	require.NoError(t, err)
+
+	clientConfig := configs.Bundle().TalosConfig()
+	clientConfig.Contexts[clientConfig.Context].CA = base64.StdEncoding.EncodeToString(
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}),
+	)
+	configPath := filepath.Join(t.TempDir(), "talosconfig")
+	require.NoError(t, clientConfig.Save(configPath))
+
+	return port, configPath
 }
 
 // After a skipped upgrade, the configured version is not the one that the cluster runs.
@@ -101,6 +156,50 @@ func TestAddedNodesRunTheTalosVersionOfTheCluster(t *testing.T) {
 	}
 }
 
+func TestAddedNodesUseTheTalosAPIVersionWhenTheImageHasNoTag(t *testing.T) {
+	t.Parallel()
+
+	const (
+		runningTag   = "v1.13.9"
+		runningImage = talosImage + runningTag
+	)
+
+	configs := createTestTalosConfigs(t, "test")
+	port, configPath := serveTalosVersion(t, configs, runningTag)
+	options := talosprovisioner.NewOptions().WithTalosImage(talosImage + "v1.14.9").
+		WithTalosconfigPath(configPath)
+
+	client := clusterRunning(t, "sha256:0123456789ab")
+	expectNetworks(client, nil)
+	client.EXPECT().ContainerInspect(mock.Anything, mock.Anything).
+		Return(container.InspectResponse{
+			NetworkSettings: &container.NetworkSettings{Ports: publishedOn("50000/tcp", port)},
+		}, nil).Once()
+	client.EXPECT().ImageInspect(mock.Anything, runningImage).Return(image.InspectResponse{}, nil)
+	client.EXPECT().ContainerCreate(
+		mock.Anything,
+		mock.MatchedBy(func(config *container.Config) bool { return config.Image == runningImage }),
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+	).Return(container.CreateResponse{}, errDockerDaemonUnavailable)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var log bytes.Buffer
+
+	err := talosprovisioner.NewProvisioner(configs, options).
+		WithDockerClient(client).
+		WithLogWriter(&log).
+		AddDockerNodesForTest(ctx, "test", talosprovisioner.RoleWorker, 1, clusterupdate.NewEmptyUpdateResult())
+
+	require.ErrorIs(t, err, errDockerDaemonUnavailable)
+	assert.Contains(
+		t,
+		log.String(),
+		"Read the running Talos version "+runningTag+" from the Talos API",
+	)
+}
+
 func TestUnreadableTalosVersionIsReported(t *testing.T) {
 	t.Parallel()
 
@@ -109,7 +208,13 @@ func TestUnreadableTalosVersionIsReported(t *testing.T) {
 	client := clusterRunning(t, "sha256:0123456789ab")
 	client.EXPECT().Info(mock.Anything).Return(system.Info{KernelVersion: "6.8.0"}, nil)
 
-	err := talosprovisioner.NewProvisioner(createTestTalosConfigs(t, "test"), nil).
+	const configuredImage = talosImage + "v1.14.9"
+
+	// A missing parent makes path resolution fail before the Talos SDK creates an empty config.
+	missingConfig := filepath.Join(t.TempDir(), "missing", "talosconfig")
+	options := talosprovisioner.NewOptions().WithTalosImage(configuredImage).
+		WithTalosconfigPath(missingConfig)
+	err := talosprovisioner.NewProvisioner(nil, options).
 		WithDockerClient(client).
 		WithLogWriter(&log).
 		AddDockerNodesForTest(
@@ -122,6 +227,13 @@ func TestUnreadableTalosVersionIsReported(t *testing.T) {
 		t,
 		log.String(),
 		`Cannot read the Talos version of test-control-plane-1 from its image "sha256:0123456789ab"`,
+	)
+	assert.Contains(t, log.String(), "Cannot read the running version from the Talos API")
+	assert.Contains(t, log.String(), clustererr.ErrTalosConfigRequired.Error())
+	assert.Contains(
+		t,
+		log.String(),
+		fmt.Sprintf("Using the configured Talos image %q", configuredImage),
 	)
 }
 

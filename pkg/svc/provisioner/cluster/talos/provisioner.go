@@ -140,6 +140,8 @@ type Provisioner struct {
 	options *Options
 	// dockerClient is used for Docker-specific operations (volume cleanup, port inspection).
 	dockerClient dockerclient.Client
+	// dockerAPIServer is the Kubernetes API address in the user's kubeconfig (KeepDockerAPIServer).
+	dockerAPIServer string
 	// infraProvider is the infrastructure provider for node operations (start/stop).
 	// If nil, falls back to dockerClient for backwards compatibility.
 	infraProvider provider.Provider
@@ -169,7 +171,8 @@ type Provisioner struct {
 	talosClientFactory func(ctx context.Context, ip string) (kubeconfigFetcher, error)
 	// etcdClientFactory optionally supplies the membership RPC client. A nil
 	// factory uses the ordinary authenticated connection and Version probe.
-	etcdClientFactory func(context.Context, string) (etcdMembershipClient, error)
+	etcdClientFactory       func(context.Context, string) (etcdMembershipClient, error)
+	dockerEtcdClientFactory func(context.Context, string) (dockerEtcdClient, error)
 	// nodeReachabilityCheck reports when a node's Talos API (apid) is accepting
 	// connections at ip:talosAPIPort, retrying until it succeeds or the context is
 	// done. It gates Docker scale-up: a freshly started container returns from
@@ -308,7 +311,9 @@ func NewProvisioner(
 	prov.apiEndpointReachabilityCheck = func(
 		ctx context.Context, ip string, timeout time.Duration,
 	) error {
-		return dialTCPUntilReachable(ctx, ip, kubernetesAPIPort, timeout, retryInterval)
+		return dialTCPUntilReachable(
+			ctx, ip, kubernetesAPIPort, timeout, kubernetesEndpointProbeInterval,
+		)
 	}
 
 	prov.apiServerServingCheck = func(

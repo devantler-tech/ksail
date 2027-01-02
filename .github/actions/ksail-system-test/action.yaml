@@ -401,7 +401,7 @@ runs:
         # Redis. The warm-mirror-cache action caches the same five registries, so
         # no system-test image is pulled anonymously from the shared runner IP
         # (#7332). Docker only: cloud providers cannot use local mirrors.
-        mirror-registry: ${{ inputs.provider == 'Docker' && format('docker.io=https://registry-1.docker.io,ghcr.io=https://ghcr.io,quay.io=https://quay.io,registry.k8s.io=https://registry.k8s.io,ecr-public.aws.com={0}', inputs.ecr-public-upstream) || '' }}
+        mirror-registry: ${{ inputs.provider == 'Docker' && format('docker.io={0},ghcr.io=https://ghcr.io,quay.io=https://quay.io,registry.k8s.io=https://registry.k8s.io,ecr-public.aws.com={1}', env.KSAIL_TEST_DOCKER_HUB_UPSTREAM || 'https://registry-1.docker.io', inputs.ecr-public-upstream) || '' }}
         init: ${{ inputs.init }}
         install: "false"
         # The calling job has already restored the shared caches the warm jobs
@@ -550,6 +550,8 @@ runs:
       if: inputs.distribution == 'Vanilla' || inputs.distribution == 'K3s'
       uses: $/.github/actions/ksail-test-image-export-import
       with:
+        offline-docker-hub-container: ${{ env.KSAIL_TEST_DOCKER_HUB_CONTAINER || '' }}
+        offline-docker-hub-upstream: ${{ env.KSAIL_TEST_DOCKER_HUB_UPSTREAM || '' }}
         split-image-cluster-name: ${{ inputs.split-image-cluster-name }}
         test-workload-name: ${{ inputs.test-workload-name }}
         test-workload-image: ${{ inputs.test-workload-image }}
@@ -736,6 +738,41 @@ runs:
           exit 1
         fi
         echo "✅ No unexpected changes detected (dry run)"
+
+    - name: 🧪 Talos Docker reports mirror-only changes
+      if: >-
+        inputs.distribution == 'Talos' && inputs.provider == 'Docker' && inputs.init == 'true' &&
+        inputs.create-binary == '' && inputs.args == '--name system-test-cluster --workers 1'
+      shell: bash
+      env:
+        K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
+      run: |
+        set -euo pipefail
+        cluster_args=(--distribution Talos --provider Docker --name system-test-cluster --workers 1)
+        read -r -a version_args <<< "${K8S_VERSION_FLAG:?missing pinned cluster versions}"
+        log_dir=${KSAIL_SYSTEM_TEST_LOG_DIR:-/tmp/ksail-system-test-logs}
+        mkdir -p "$log_dir" talos/cluster
+        ksail cluster diff "${cluster_args[@]}" --exit-code --output json > "$log_dir/talos-mirrors-baseline.json"
+        jq -es 'length == 1 and (.[0].recreateRequired == [])' "$log_dir/talos-mirrors-baseline.json" >/dev/null
+
+        patch=talos/cluster/system-test-mirror-drift.yaml
+        test ! -e "$patch"
+        trap 'rm -- "$patch"' EXIT
+        cat > "$patch" <<'EOF'
+        machine:
+          registries:
+            mirrors:
+              system-test.invalid:
+                endpoints:
+                  - https://mirror.system-test.invalid
+        EOF
+
+        ksail cluster diff "${cluster_args[@]}" --output json > "$log_dir/talos-mirrors-diff.json"
+        ksail cluster update "${cluster_args[@]}" "${version_args[@]}" --dry-run --output json > "$log_dir/talos-mirrors-plan.json"
+        for report in "$log_dir/talos-mirrors-diff.json" "$log_dir/talos-mirrors-plan.json"; do
+          jq -es 'length == 1 and (.[0].recreateRequired | any(.field == "machine.registries.mirrors"))' "$report" >/dev/null
+        done
+        echo 'The created mirrors did not require recreation. A new mirror required recreation in diff and dry run.'
 
     - name: 🧪 ksail cluster update
       id: cluster-update
@@ -1043,6 +1080,18 @@ runs:
       env:
         K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
       run: bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/argocd-adoption.sh"
+
+    - name: 🧪 Talos configuration update — rolling reboot
+      # Use the two-node Docker cluster already provisioned for the upgrade trial.
+      id: cluster-update-talos-reboot
+      if: >-
+        inputs.distribution == 'Talos' && inputs.provider == 'Docker' &&
+        inputs.kubernetes-upgrade-from != '' && inputs.kubernetes-upgrade-to != ''
+      shell: bash
+      env:
+        ARGS: ${{ steps.resolve-args.outputs.args }}
+        K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
+      run: bash "$GITHUB_ACTION_PATH/talos-config-reboot.sh"
 
     - name: 🧪 Talos Kubernetes upgrade — known version path
       if: inputs.kubernetes-upgrade-from != '' && inputs.kubernetes-upgrade-to != ''
@@ -1637,6 +1686,7 @@ runs:
         || steps.online-gen.outcome == 'failure'
         || steps.cluster-update-dry-run.outcome == 'failure'
         || steps.cluster-update.outcome == 'failure'
+        || steps.cluster-update-talos-reboot.outcome == 'failure'
         || steps.cluster-update-schematic.outcome == 'failure'
         || steps.cluster-update-rolling-resize.outcome == 'failure'
         || steps.cluster-update-floating-ip-toggle.outcome == 'failure'

@@ -226,7 +226,7 @@ jobs:
     runs-on: ubuntu-latest
     # Must cover the longer of two mutually exclusive paths, or a worst-case run
     # is cancelled while the always-run cleanup is still deleting the cluster.
-    # The upgrade trial path (trial project, 90m trial, 21m settling step) and the
+    # The upgrade trial path (trial project, 90m trial, 41m settling step) and the
     # ordinary lifecycle path (45m node scaling with its pre-scale ownership
     # capture, 5m credential refresh, 40m ownership recovery) never run in the
     # same job: together with the shared steps, the opt-in ownership baseline,

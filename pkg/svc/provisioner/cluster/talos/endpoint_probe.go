@@ -23,6 +23,9 @@ const (
 	// check. It leaves room in the short time a failed upgrade has to report the versions.
 	kubernetesEndpointProbeTimeout = 3 * time.Second
 
+	// kubernetesEndpointProbeInterval allows a short probe to retry a refused connection.
+	kubernetesEndpointProbeInterval = time.Second
+
 	// floatingIPEndpointProbeTimeout bounds the reachability probe of a
 	// freshly reconciled floating IP before it is persisted as the kubeconfig
 	// endpoint. The Talos hcloud VIP controller claims the address

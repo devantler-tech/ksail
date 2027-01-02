@@ -60,7 +60,7 @@ func TestMirrorRestoreReusesSuppliedCacheKey(t *testing.T) {
 	}
 
 	run("mirror-repair-key", "", "mirror-repair-key")
-	run("", "0123456789ab", "mirror-cache-v1-m7-0123456789ab-Linux-X64")
+	run("", "0123456789ab", "mirror-cache-v1-m8-0123456789ab-Linux-X64")
 }
 
 // TestMirrorCachePersistenceRequiresDefaultBranch checks reusable cache scope.
@@ -126,17 +126,25 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	producer := workflow.Jobs["warm-mirror-cache"]
 	matrix := workflow.Jobs["system-test-docker"]
 
-	for _, steps := range [][]harnessStep{producer.Steps, matrix.Steps} {
-		login := findHarnessStep(t, steps, "🔐 Login to Docker Hub")
-		assert.Equal(
-			t,
-			"${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}",
-			login.If,
-		)
+	const (
+		optionalAuth           = "!inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && "
+		anonymous              = "inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm"
+		liveUpstream           = "matrix.docker-hub-offline != 'true' && "
+		configuredUsername     = "vars.DOCKERHUB_USERNAME != '' }}"
+		anonymousConfiguration = "Use anonymous registry configuration"
+	)
 
-		config := findHarnessStep(t, steps, "Use anonymous registry configuration")
-		assert.Equal(t, "inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm", config.If)
-		assert.Equal(t, "bash .github/scripts/use-anonymous-registry-config.sh", config.Run)
+	assert.Equal(t, "${{ "+optionalAuth+configuredUsername,
+		findHarnessStep(t, producer.Steps, "🔐 Login to Docker Hub").If)
+	assert.Equal(t, "${{ "+liveUpstream+optionalAuth+configuredUsername,
+		findHarnessStep(t, matrix.Steps, "🔐 Login to Docker Hub").If)
+	assert.Equal(t, anonymous, findHarnessStep(t, producer.Steps, anonymousConfiguration).If)
+	assert.Equal(t, "matrix.docker-hub-offline == 'true' || "+anonymous,
+		findHarnessStep(t, matrix.Steps, anonymousConfiguration).If)
+
+	for _, steps := range [][]harnessStep{producer.Steps, matrix.Steps} {
+		assert.Equal(t, "bash .github/scripts/use-anonymous-registry-config.sh",
+			findHarnessStep(t, steps, anonymousConfiguration).Run)
 	}
 
 	warm := findHarnessStep(t, producer.Steps, "🔥 Warm mirror cache")
@@ -151,12 +159,12 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	nested := findHarnessStep(t, matrix.Steps, "🧪 Run KSail System Test")
 	assert.Equal(
 		t,
-		"${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME || '' }}",
+		"${{ "+liveUpstream+optionalAuth+"vars.DOCKERHUB_USERNAME || '' }}",
 		nested.With["dockerhub-user"],
 	)
 	assert.Equal(
 		t,
-		"${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && secrets.DOCKERHUB_TOKEN || '' }}",
+		"${{ "+liveUpstream+optionalAuth+"secrets.DOCKERHUB_TOKEN || '' }}",
 		nested.With["dockerhub-token"],
 	)
 }

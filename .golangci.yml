@@ -176,6 +176,8 @@ linters:
           list-mode: strict
           allow:
             - $gostd
+            - charm.land/bubbletea/v2$
+            - charm.land/lipgloss/v2$
             # wails is the tagged native desktop entry point's UI runtime. The CLI binary
             # never imports it; allowing it here lets tagged desktop code lint under this
             # shared config without per-import nolint:depguard directives.
