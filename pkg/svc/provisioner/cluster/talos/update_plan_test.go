@@ -114,4 +114,23 @@ func TestDiffConfig_LeavesServerTypesToUpdate(t *testing.T) {
 		changedFields(update.RollingRecreate))
 	assert.Equal(t, []string{"provider.hetzner.controlPlaneServerType"},
 		changedFields(update.RecreateRequired))
+
+	live, err := provisioner.DiffLiveConfig(t.Context(), "fip-cluster", spec, spec.DeepCopy())
+	require.NoError(t, err)
+	assert.Equal(t, update.RollingRecreate, live.RollingRecreate)
+	assert.Equal(t, update.RecreateRequired, live.RecreateRequired)
+	assert.Empty(t, live.UnknownBaseline)
+
+	provisioner.WithNodeConfigFetcherForTest(
+		func(context.Context, string) (talosconfig.Provider, error) {
+			return nil, assert.AnError
+		},
+	)
+
+	live, err = provisioner.DiffLiveConfig(t.Context(), "fip-cluster", spec, spec.DeepCopy())
+	require.NoError(t, err)
+	require.Len(t, live.UnknownBaseline, 1)
+	assert.Equal(t, "talos.config", live.UnknownBaseline[0].Field)
+	assert.Equal(t, clusterupdate.ChangeCategoryUnknown, live.UnknownBaseline[0].Category)
+	assert.Equal(t, update.RollingRecreate, live.RollingRecreate)
 }

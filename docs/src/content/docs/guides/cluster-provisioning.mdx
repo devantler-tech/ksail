@@ -72,11 +72,13 @@ ksail cluster diff
 # Machine-readable output for CI gating
 ksail cluster diff --output json | jq .recreateRequired
 
-# Return exit code 2 when drift is detected (useful for CI gate steps)
+# Return exit code 2 when drift is detected or live state is unknown
 ksail cluster diff --exit-code
 ```
 
-`ksail cluster diff` reports the same change categories as `ksail cluster update`. Add `--include-version-drift` to check versions too. This may contact an OCI registry.
+`ksail cluster diff` uses the impact categories from `ksail cluster update`. On Talos with Hetzner, it compares running server types and reports rolling recreates when KSail can replace nodes one at a time. With `--exit-code`, drift and an unknown live baseline both return exit code 2.
+
+Add `--include-version-drift` to check versions too. This may contact an OCI registry.
 
 ## High Availability Component Defaults
 
