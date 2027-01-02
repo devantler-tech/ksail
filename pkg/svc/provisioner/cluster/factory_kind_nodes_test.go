@@ -1,8 +1,12 @@
 package clusterprovisioner_test
 
 import (
+	"bytes"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -93,7 +97,11 @@ func TestKindMounts(t *testing.T) {
 		{Role: v1alpha4.ControlPlaneRole, ExtraMounts: []v1alpha4.Mount{scaffolded, issuer, data}},
 		{Role: v1alpha4.WorkerRole, ExtraMounts: []v1alpha4.Mount{scaffolded, own}},
 	}}
-	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "registries/moved-later")
+	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(
+		config,
+		"registries/moved-later",
+		io.Discard,
+	)
 	clusterprovisioner.ExportApplyKindNodeCounts(config, 2, 2, false)
 
 	require.Len(t, config.Nodes, 4)
@@ -115,7 +123,7 @@ func TestKindMirrorMounts_FolderOutsideTheProject(t *testing.T) {
 			HostPath:      "/home/someone/shared/.mirrors/docker.io",
 			ContainerPath: "/etc/containerd/certs.d/docker.io",
 		}}}}}
-		clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, dir)
+		clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, dir, io.Discard)
 		assert.Empty(t, config.Nodes[0].ExtraMounts, dir)
 	}
 }
@@ -157,7 +165,7 @@ func TestKindMirrorMounts_UserFolderWithTheSameEnding(t *testing.T) {
 			config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{ExtraMounts: []v1alpha4.Mount{{
 				HostPath: folder, ContainerPath: "/etc/containerd/certs.d/" + host,
 			}}}}}
-			clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors")
+			clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors", io.Discard)
 			assert.Equal(t, testCase.stays, len(config.Nodes[0].ExtraMounts) == 1)
 		})
 	}
@@ -181,7 +189,54 @@ func TestKindMirrorMounts_ChangedFileInTheProject(t *testing.T) {
 		config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{ExtraMounts: []v1alpha4.Mount{{
 			HostPath: path, ContainerPath: "/etc/containerd/certs.d/registry.corp",
 		}}}}}
-		clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors")
+		clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors", io.Discard)
 		assert.Empty(t, config.Nodes[0].ExtraMounts, path)
 	}
+}
+
+//nolint:paralleltest // Changes the working directory.
+func TestKindMirrorMounts_WarnsOncePerDroppedHostPath(t *testing.T) {
+	project := t.TempDir()
+	t.Chdir(project)
+
+	mirrorMount := func(base, host string) v1alpha4.Mount {
+		t.Helper()
+
+		folder := filepath.Join(base, "mirrors", host)
+		require.NoError(t, os.MkdirAll(folder, 0o700))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(folder, "hosts.toml"), []byte("server = \"https://a\"\n"), 0o600,
+		))
+
+		return v1alpha4.Mount{HostPath: folder, ContainerPath: "/etc/containerd/certs.d/" + host}
+	}
+
+	first := mirrorMount(project, "registry.corp")
+	second := mirrorMount(project, "docker.io")
+	retained := mirrorMount(t.TempDir(), "registry.corp")
+	config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{
+		{Role: v1alpha4.ControlPlaneRole, ExtraMounts: []v1alpha4.Mount{first, second, retained}},
+		{Role: v1alpha4.WorkerRole, ExtraMounts: []v1alpha4.Mount{first, retained}},
+	}}
+
+	var warnings bytes.Buffer
+
+	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors", &warnings)
+
+	for _, node := range config.Nodes {
+		assert.Equal(t, []v1alpha4.Mount{retained}, node.ExtraMounts)
+	}
+
+	output := warnings.String()
+	assert.Len(t, strings.Split(strings.TrimSpace(output), "\n"), 2, "%s", output)
+
+	for _, path := range []string{first.HostPath, second.HostPath} {
+		message := fmt.Sprintf(
+			"Replacing registry mount %q with KSail-managed registry configuration",
+			path,
+		)
+		assert.Equal(t, 1, strings.Count(output, message), "%s", output)
+	}
+
+	assert.NotContains(t, output, retained.HostPath)
 }

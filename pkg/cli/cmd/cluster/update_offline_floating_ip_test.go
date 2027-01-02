@@ -1,6 +1,9 @@
 package cluster_test
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +13,9 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
+	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
@@ -173,6 +178,156 @@ func TestUpdate_TurnsOffOfflineFloatingIP(t *testing.T) {
 
 			restore()
 			assert.Equal(t, want, kubeconfigServer(t, path), "after the update")
+		})
+	}
+}
+
+var errPreviewBaseline = errors.New("could not read the preview baseline")
+
+type previewFloatingIPProvisioner struct {
+	floatingIPProvisioner
+	clusterprovisioner.Updater
+
+	node         string
+	readBaseline func(string) error
+}
+
+func (p *previewFloatingIPProvisioner) RefreshKubeconfig(context.Context, string) error {
+	setKubeconfigServer(p.t, p.kubeconfig, p.node)
+
+	return nil
+}
+
+func (p *previewFloatingIPProvisioner) GetCurrentConfig(
+	ctx context.Context,
+	name string,
+) (*v1alpha1.ClusterSpec, *v1alpha1.ProviderSpec, error) {
+	err := p.readBaseline(p.kubeconfig)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	clusterSpec, providerSpec, err := p.Updater.GetCurrentConfig(ctx, name)
+	if err != nil {
+		return clusterSpec, providerSpec, fmt.Errorf("read current config: %w", err)
+	}
+
+	return clusterSpec, providerSpec, nil
+}
+
+type previewFloatingIPFactory struct{ provisioner *previewFloatingIPProvisioner }
+
+func (f previewFloatingIPFactory) Create(
+	_ context.Context,
+	cfg *v1alpha1.Cluster,
+) (clusterprovisioner.Provisioner, any, error) {
+	f.provisioner.kubeconfig = cfg.Spec.Cluster.Connection.Kubeconfig
+
+	return f.provisioner, nil, nil
+}
+
+func setupOfflinePreviewProject(t *testing.T, path string) {
+	t.Helper()
+
+	dir := filepath.Dir(path)
+	t.Chdir(dir)
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("TMP", t.TempDir())
+
+	writeFile(t, dir, "ksail.yaml", configHead+`metadata:
+  name: test-cluster
+spec:
+  cluster:
+    distribution: Talos
+    provider: Hetzner
+    metricsServer: Disabled
+    localRegistry:
+      enabled: false
+    connection:
+      kubeconfig: ./config
+      context: test-context
+  provider:
+    hetzner:
+      floatingIPEnabled: true
+`)
+	writeFile(t, dir, "token", "synthetic-token")
+
+	config, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+
+	config.AuthInfos["test"].TokenFile = "token"
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+}
+
+func readOfflinePreviewConfig(t *testing.T, root *os.Root, name string) []byte {
+	t.Helper()
+
+	data, err := root.ReadFile(name)
+	require.NoError(t, err)
+
+	return data
+}
+
+// An offline tunnel address differs from the floating IP itself. A preview still needs
+// the node endpoint for drift checks, and must leave the saved kubeconfig byte-for-byte
+// intact on successful and failed runs.
+//
+//nolint:paralleltest // changes the working directory and replaces the provisioner factory
+func TestUpdateDryRunKeepsKubeconfigWithOfflineTunnel(t *testing.T) {
+	for name, baselineErr := range map[string]error{
+		"success":         nil,
+		"failed baseline": errPreviewBaseline,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := offlineEndpointClusterCfg(t, true).Spec.Cluster.Connection.Kubeconfig
+			setupOfflinePreviewProject(t, path)
+
+			root, err := os.OpenRoot(filepath.Dir(path))
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, root.Close()) })
+
+			filename := filepath.Base(path)
+			before := readOfflinePreviewConfig(t, root, filename)
+
+			node := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(node.Close)
+
+			updater := &updatableUpgraderFake{running: &v1alpha1.ClusterSpec{
+				Distribution: v1alpha1.DistributionTalos,
+				Provider:     v1alpha1.ProviderHetzner,
+			}}
+			provisioner := &previewFloatingIPProvisioner{
+				t: t, address: "192.0.2.10",
+				Updater: updater,
+				node:    node.URL,
+				readBaseline: func(previewPath string) error {
+					config, loadErr := clientcmd.LoadFromFile(previewPath)
+					require.NoError(t, loadErr)
+					assert.Equal(t, node.URL, config.Clusters["test"].Server)
+					assert.Equal(t, filepath.Join(filepath.Dir(path), "token"),
+						config.AuthInfos["test"].TokenFile)
+
+					assert.Equal(t, before, readOfflinePreviewConfig(t, root, filename))
+
+					return baselineErr
+				},
+			}
+			t.Cleanup(cluster.SetProvisionerFactoryForTests(previewFloatingIPFactory{provisioner}))
+			t.Cleanup(cluster.ExportSetUpdateUnmanagedGuard(
+				func(context.Context, *lifecycle.ResolvedClusterInfo) error { return nil },
+			))
+			t.Cleanup(cluster.SetHcloudCCMInstallerFactoryForTests(nil))
+			t.Cleanup(cluster.SetCSIInstallerFactoryForTests(nil))
+
+			cmd := cluster.NewUpdateCmd()
+			cmd.SetArgs([]string{"--dry-run"})
+			require.ErrorIs(t, cmd.ExecuteContext(t.Context()), baselineErr)
+
+			assert.Zero(t, updater.updates)
+			assert.NotEmpty(t, provisioner.kubeconfig)
+			assert.NoFileExists(t, provisioner.kubeconfig)
+
+			assert.Equal(t, before, readOfflinePreviewConfig(t, root, filename))
 		})
 	}
 }
