@@ -178,10 +178,9 @@ runs:
       run: |
         # Use hash of extracted image list to invalidate when images change
         # This covers both go.mod changes AND code changes affecting image extraction.
-        # "m7" rejects older archives whose ECR tag link was accepted without
-        # proving the restored proxy can serve the image. Keep this in step with
-        # restore-mirror-cache.
-        CACHE_KEY="mirror-cache-${CACHE_VERSION}-m7-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}"
+        # "m8" rejects archives that warmed only the runner's platform for the
+        # image export fixture. Keep this in step with restore-mirror-cache.
+        CACHE_KEY="mirror-cache-${CACHE_VERSION}-m8-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}"
         echo "cache-key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
         echo "📦 Cache key: $CACHE_KEY"
 

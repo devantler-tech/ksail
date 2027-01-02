@@ -103,7 +103,7 @@ runs:
         IMAGES_HASH: ${{ steps.extract-images.outputs.images-hash }}
         PRODUCER_CACHE_KEY: ${{ inputs.cache-key }}
       run: |
-        CACHE_KEY="${PRODUCER_CACHE_KEY:-mirror-cache-${CACHE_VERSION}-m7-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}}"
+        CACHE_KEY="${PRODUCER_CACHE_KEY:-mirror-cache-${CACHE_VERSION}-m8-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}}"
         echo "cache-key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
 
     - name: 📥 Restore mirror cache
@@ -114,7 +114,7 @@ runs:
         path: /tmp/mirror-cache
         key: ${{ steps.generate-key.outputs.cache-key }}
         restore-keys: |
-          mirror-cache-${{ inputs.cache-version }}-m7-
+          mirror-cache-${{ inputs.cache-version }}-m8-
 
     - name: 🔍 Require validated mirror cache
       if: inputs.artifact-ids == '' && inputs.cache-key != '' && steps.restore-cache.outputs.cache-hit != 'true'
