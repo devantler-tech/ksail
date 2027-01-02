@@ -81,14 +81,15 @@ report_comparison() {
 }
 
 report_line_multisets() {
-	local stream="$1" baseline_lines="$scratch/baseline.lines" candidate_lines="$scratch/candidate.lines"
+	local stream="$1" peer="$2" description="$3"
+	local baseline_lines="$scratch/baseline.lines" peer_lines="$scratch/peer.lines"
 
 	# Preserve duplicate lines and keep both sorted copies and sort spills inside scratch.
 	if sort -T "$scratch" -- "$scratch/baseline.$stream" >"$baseline_lines" 2>/dev/null &&
-		sort -T "$scratch" -- "$scratch/candidate.$stream" >"$candidate_lines" 2>/dev/null; then
-		report_comparison "Baseline and candidate $stream line multisets" "$baseline_lines" "$candidate_lines"
+		sort -T "$scratch" -- "$scratch/$peer.$stream" >"$peer_lines" 2>/dev/null; then
+		report_comparison "Baseline and $description $stream line multisets" "$baseline_lines" "$peer_lines"
 	else
-		printf 'Baseline and candidate %s line multisets could not be compared.\n' "$stream"
+		printf 'Baseline and %s %s line multisets could not be compared.\n' "$description" "$stream"
 	fi
 }
 
@@ -166,8 +167,16 @@ normalize_capture() {
 report_findings_difference() {
 	local stream="$1" comparison="$2" description="$3"
 
-	# Give the hosted run a location and record type without publishing any captured output.
+	# Report the location and an allow-listed stage name without printing captured output.
 	awk -v stream="$stream" -v description="$description" '
+		function stage(line, previous) {
+			sub(/^[0-9]+\t/, "", line)
+			if (line == "🔨 Inspecting kustomization inputs...") return "kustomization input inspection"
+			if (line == "✅ Validating kustomizations...") return "kustomization validation"
+			if (line == "🛡️ Evaluating Kyverno policies...") return "Kyverno evaluation"
+			if (line == "📄 Validating YAML files...") return "YAML file validation"
+			return previous
+		}
 		function kind(line, status) {
 			if (status == 0) return "end of capture"
 			if (stream == "stderr") {
@@ -190,11 +199,24 @@ report_findings_difference() {
 				right_status = (getline right < ARGV[2])
 				if (left_status < 0 || right_status < 0) exit 1
 				if (left_status == 0 && right_status == 0) exit 0
+				left_kind = kind(left, left_status)
+				right_kind = kind(right, right_status)
+				if (stream == "stdout") {
+					if (left_status > 0) left_stage = stage(left, left_stage)
+					if (right_status > 0) right_stage = stage(right, right_stage)
+				}
 				if (left_status != right_status || ("x" left) != ("x" right)) {
 					printf "First differing normalized %s record for baseline and %s: %d (%s vs %s).\n",
-						stream, description, record, kind(left, left_status), kind(right, right_status)
+						stream, description, record, left_kind, right_kind
+					if (left_stage != "" || right_stage != "") {
+						printf "Progress stage at the difference: %s vs %s.\n",
+							(left_stage == "" ? "outside a known stage" : left_stage),
+							(right_stage == "" ? "outside a known stage" : right_stage)
+					}
 					exit 0
 				}
+				if (left_kind == "stage total") left_stage = ""
+				if (right_kind == "stage total") right_stage = ""
 			}
 		}
 	' "$scratch/baseline.findings" "$scratch/$comparison.findings" ||
@@ -243,7 +265,7 @@ done
 
 if ((status != 0)); then
 	for stream in stdout stderr; do
-		report_line_multisets "$stream"
+		report_line_multisets "$stream" candidate candidate
 	done
 
 	printf 'Replaying baseline workload validation with cold caches.\n'
@@ -253,6 +275,9 @@ if ((status != 0)); then
 		for stream in stdout stderr; do
 			report_comparison "Original and replay baseline $stream" \
 				"$scratch/baseline.$stream" "$scratch/baseline-replay.$stream"
+			if ! cmp -s -- "$scratch/baseline.$stream" "$scratch/baseline-replay.$stream"; then
+				report_line_multisets "$stream" baseline-replay replay
+			fi
 			compare_findings "$stream" || status=1
 		done
 	else

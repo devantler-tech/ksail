@@ -70,6 +70,7 @@ run_case() {
 }
 
 run_case baseline-replay-mismatch 1 private-fixture-original private-fixture-changed private-fixture-changed \
+	'Baseline and replay stdout line multisets differ.' \
 	'Normalized baseline stdout differs on cold replay.' \
 	'First differing normalized stdout record for baseline and baseline replay: 1 (other vs other).'
 
@@ -84,7 +85,13 @@ progress() {
 }
 
 run_case reordered-progress 0 "$(progress first second)" "$(progress second first)" "$(progress second first)" \
+	'Baseline and replay stdout line multisets match.' \
 	'Baseline, replay and candidate normalized stdout match.' \
 	'Workload validation findings match and the candidate met both limits.'
 
-printf '%s\n' 'PASS: cold replay mismatch, candidate mismatch, and equivalent reordered progress'
+run_case changed-progress-task 1 "$(progress first second)" "$(progress third second)" "$(progress first second)"$'\nprivate-fixture-extra' \
+	'Baseline and replay stdout line multisets differ.' \
+	'First differing normalized stdout record for baseline and baseline replay: 2 (completion vs completion).' \
+	'Progress stage at the difference: kustomization input inspection vs kustomization input inspection.'
+
+printf '%s\n' 'PASS: cold replay mismatch, candidate mismatch, equivalent reordered progress, and changed progress task'
