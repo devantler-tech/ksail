@@ -79,8 +79,14 @@ spec:
       kubeconfig: ./kubeconfig
       context: kind-test
 `)
+
 		if provider == v1alpha1.ProviderDocker {
-			writeReachableUpdateKubeconfig(t, dir, "kind-test", provisioner.current.KubernetesVersion)
+			writeReachableUpdateKubeconfig(
+				t,
+				dir,
+				"kind-test",
+				provisioner.current.KubernetesVersion,
+			)
 		}
 	}, args...)
 }

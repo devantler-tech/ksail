@@ -21,6 +21,7 @@ import (
 
 type dockerRecoveryPreview struct {
 	updatableUpgraderFake
+
 	path, endpoint string
 	readBaseline   func(string)
 }
@@ -49,18 +50,21 @@ func (f dockerRecoveryPreviewFactory) Create(
 
 func dockerRecoveryTestPeer(t *testing.T, token string) (*httptest.Server, *atomic.Bool) {
 	t.Helper()
+
 	authenticated := new(atomic.Bool)
-	survivor := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/version" || r.Header.Get("Authorization") != "Bearer "+token {
-			writer.WriteHeader(http.StatusUnauthorized)
+	survivor := httptest.NewTLSServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/version" || r.Header.Get("Authorization") != "Bearer "+token {
+				writer.WriteHeader(http.StatusUnauthorized)
 
-			return
-		}
+				return
+			}
 
-		authenticated.Store(true)
-		writer.Header().Set("Content-Type", "application/json")
-		_, _ = writer.Write([]byte(`{"gitVersion":"v1.38.0"}`))
-	}))
+			authenticated.Store(true)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"gitVersion":"v1.38.0"}`))
+		}),
+	)
 	t.Cleanup(survivor.Close)
 
 	return survivor, authenticated
@@ -69,6 +73,7 @@ func dockerRecoveryTestPeer(t *testing.T, token string) (*httptest.Server, *atom
 //nolint:paralleltest // changes the working directory and replaces the provisioner factory
 func TestUpdateDryRunUsesSurvivingDockerControlPlane(t *testing.T) {
 	const token = "fixture-token"
+
 	survivor, authenticated := dockerRecoveryTestPeer(t, token)
 
 	path := offlineEndpointClusterCfg(t, false).Spec.Cluster.Connection.Kubeconfig
@@ -88,6 +93,7 @@ spec:
 `)
 	config, err := clientcmd.LoadFromFile(path)
 	require.NoError(t, err)
+
 	config.AuthInfos["test"].Token = token
 	config.Clusters["test"].CertificateAuthorityData = pem.EncodeToMemory(&pem.Block{
 		Type: "CERTIFICATE", Bytes: survivor.Certificate().Raw,
@@ -97,6 +103,7 @@ spec:
 	root, err := os.OpenRoot(filepath.Dir(path))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, root.Close()) })
+
 	filename := filepath.Base(path)
 	before := readOfflinePreviewConfig(t, root, filename)
 	provisioner := &dockerRecoveryPreview{

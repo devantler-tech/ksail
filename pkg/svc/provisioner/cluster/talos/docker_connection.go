@@ -127,6 +127,7 @@ func (p *Provisioner) kubernetesVersionEndpoints(ctx context.Context, nodeIP str
 	if endpoint != "" || !p.isDockerProvider() || p.dockerClient == nil {
 		return []string{endpoint}
 	}
+
 	if direct := p.reachableDockerKubernetesEndpoint(ctx, nodeIP); direct != "" {
 		return []string{direct, endpoint}
 	}
@@ -146,7 +147,10 @@ func (p *Provisioner) reachableDockerKubernetesEndpoint(ctx context.Context, nod
 
 // DockerRecoveryEndpoints finds reachable Kubernetes endpoints on the cluster's Docker
 // control planes. The caller must verify them with the managed kubeconfig before use.
-func (p *Provisioner) DockerRecoveryEndpoints(ctx context.Context, clusterName string) ([]string, error) {
+func (p *Provisioner) DockerRecoveryEndpoints(
+	ctx context.Context,
+	clusterName string,
+) ([]string, error) {
 	nodes, err := p.getNodesByRole(ctx, clusterName)
 	if err != nil {
 		return nil, fmt.Errorf("list control planes for Docker recovery: %w", err)

@@ -17,7 +17,9 @@ import (
 
 const dockerRecoveryProbeTimeout = 3 * time.Second
 
-var errDockerRecoveryUnavailable = errors.New("no surviving Docker control plane answered the Kubernetes API")
+var errDockerRecoveryUnavailable = errors.New(
+	"no surviving Docker control plane answered the Kubernetes API",
+)
 
 type dockerRecoveryEndpointReader interface {
 	DockerRecoveryEndpoints(ctx context.Context, clusterName string) ([]string, error)
@@ -68,7 +70,8 @@ func useDockerRecoveryEndpoint(
 
 	for _, endpoint := range endpoints {
 		config.Host = endpoint
-		if probeErr := verifyDockerRecoveryEndpoint(ctx, config); probeErr != nil {
+		probeErr := verifyDockerRecoveryEndpoint(ctx, config)
+		if probeErr != nil {
 			err = probeErr
 
 			continue
