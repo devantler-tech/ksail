@@ -64,8 +64,11 @@ func (d *rollbackDocker) left() []string {
 
 func newRollbackDocker(t *testing.T) *rollbackDocker {
 	t.Helper()
+	setupMockRegistryBackend(t)
 
 	docker := &rollbackDocker{}
+	docker.addRegistry("other-docker.io", "other")
+
 	client := dockerpkg.NewMockAPIClient(t)
 
 	client.EXPECT().ContainerList(mock.Anything, mock.Anything).RunAndReturn(
@@ -134,9 +137,14 @@ func (d *rollbackDocker) expectNetworks(client *dockerpkg.MockAPIClient) {
 }
 
 // failCreate runs a K3s create that adds a mirror registry and then fails, and returns its output.
-func failCreate(ctx context.Context, t *testing.T, docker *rollbackDocker) string {
+func failCreate(
+	t *testing.T, docker *rollbackDocker, existing map[string]struct{}, complete bool,
+) string {
 	t.Helper()
 
+	t.Cleanup(cluster.ExportSetListDockerClusters(
+		func(context.Context) (map[string]struct{}, bool) { return existing, complete },
+	))
 	t.Cleanup(cluster.SetProvisionerFactoryForTests(fakeFactory{onCreate: func() error {
 		docker.addRegistry("my-cluster-docker.io", rollbackCluster)
 
@@ -149,7 +157,7 @@ func failCreate(ctx context.Context, t *testing.T, docker *rollbackDocker) strin
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetContext(ctx)
+	cmd.SetContext(t.Context())
 	cmd.SetArgs([]string{"--distribution", "K3s", "--name", rollbackCluster})
 
 	require.ErrorIs(t, cmd.Execute(), errCreateFailed, "the create's own error is what counts")
@@ -169,11 +177,11 @@ func TestCreate_Failed_RemovesOnlyWhatItAdded(t *testing.T) {
 		existing map[string]struct{}
 		unsure   bool
 		left     []string
-		output   string
+		output   []string
 	}{
 		"nothing before": {
 			left:   []string{"other-docker.io"},
-			output: "was not created, so what this attempt added is removed",
+			output: []string{"was not created, so what this attempt added is removed"},
 		},
 		"registry and network existed": {
 			before: func(docker *rollbackDocker) {
@@ -181,39 +189,37 @@ func TestCreate_Failed_RemovesOnlyWhatItAdded(t *testing.T) {
 				docker.addNetwork(rollbackNetwork, ownNetwork)
 			},
 			left:   []string{"other-docker.io", "my-cluster-ghcr.io", rollbackNetwork},
-			output: "my-cluster-docker.io",
+			output: []string{"my-cluster-docker.io"},
 		},
 		"the cluster exists after all": {
 			existing: map[string]struct{}{rollbackCluster: {}},
 			left:     []string{"other-docker.io", "my-cluster-docker.io", rollbackNetwork},
+			output: []string{
+				"kept my-cluster-docker.io, " + rollbackNetwork,
+				`ksail cluster delete --name "` + rollbackCluster + `" --provider Docker`,
+			},
 		},
 		"Docker cannot list its clusters": {
 			unsure: true,
 			left:   []string{"other-docker.io", "my-cluster-docker.io", rollbackNetwork},
-			output: "kept what the failed create added",
+			output: []string{"kept what the failed create added"},
 		},
 	}
 
 	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			setupMockRegistryBackend(t)
 
 			docker := newRollbackDocker(t)
-			docker.addRegistry("other-docker.io", "other")
-
 			if testCase.before != nil {
 				testCase.before(docker)
 			}
 
-			t.Cleanup(cluster.ExportSetListDockerClusters(
-				func(context.Context) (map[string]struct{}, bool) {
-					return testCase.existing, !testCase.unsure
-				},
-			))
+			output := failCreate(t, docker, testCase.existing, !testCase.unsure)
+			for _, expected := range testCase.output {
+				require.Contains(t, output, expected)
+			}
 
-			output := failCreate(context.Background(), t, docker)
-			require.Contains(t, output, testCase.output)
 			require.ElementsMatch(t, testCase.left, docker.left(), output)
 		})
 	}

@@ -96,11 +96,20 @@ func removeAddedByFailedCreate(
 	}
 
 	existing, complete := listDockerClustersFunc(cmd.Context())
+	names := strings.Join(added.Names(), ", ")
+
 	if _, exists := existing[clusterName]; exists {
+		notify.Warningf(
+			cmd.OutOrStdout(),
+			"kept %s because Docker still lists cluster %q after the failed create. "+
+				"If you intend to remove the cluster, run ksail cluster delete --name %q --provider Docker",
+			names,
+			clusterName,
+			clusterName,
+		)
+
 		return
 	}
-
-	names := strings.Join(added.Names(), ", ")
 
 	if !complete {
 		notify.Warningf(
