@@ -20,7 +20,7 @@ const dockerRecoveryProbeTimeout = 3 * time.Second
 var errDockerRecoveryUnavailable = errors.New("no surviving Docker control plane answered the Kubernetes API")
 
 type dockerRecoveryEndpointReader interface {
-	DockerRecoveryEndpoints(context.Context, string) ([]string, error)
+	DockerRecoveryEndpoints(ctx context.Context, clusterName string) ([]string, error)
 }
 
 func (o *updateOrchestrator) dockerRecoveryRequired() bool {
@@ -56,26 +56,16 @@ func useDockerRecoveryEndpoint(
 		return errDockerRecoveryUnavailable
 	}
 
-	config, err := k8s.BuildRESTConfig(entry.path, kubeContextFor(cfg, clusterName))
-	if err != nil {
-		return fmt.Errorf("load Docker recovery kubeconfig: %w", err)
-	}
-
-	from, err := url.Parse(config.Host)
-	if err != nil || from.Scheme != "https" || from.Hostname() == "" || config.Insecure {
-		return errDockerRecoveryUnavailable
-	}
-
-	if config.ServerName == "" {
-		config.ServerName = from.Hostname()
-	}
-
-	endpoints, err := reader.DockerRecoveryEndpoints(ctx, clusterName)
+	config, err := dockerRecoveryRESTConfig(entry.path, kubeContextFor(cfg, clusterName))
 	if err != nil {
 		return err
 	}
 
-	config.Timeout = dockerRecoveryProbeTimeout
+	endpoints, err := reader.DockerRecoveryEndpoints(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("list Docker recovery endpoints: %w", err)
+	}
+
 	for _, endpoint := range endpoints {
 		config.Host = endpoint
 		if probeErr := verifyDockerRecoveryEndpoint(ctx, config); probeErr != nil {
@@ -88,6 +78,26 @@ func useDockerRecoveryEndpoint(
 	}
 
 	return errors.Join(errDockerRecoveryUnavailable, err)
+}
+
+func dockerRecoveryRESTConfig(path, contextName string) (*rest.Config, error) {
+	config, err := k8s.BuildRESTConfig(path, contextName)
+	if err != nil {
+		return nil, fmt.Errorf("load Docker recovery kubeconfig: %w", err)
+	}
+
+	from, err := url.Parse(config.Host)
+	if err != nil || from.Scheme != "https" || from.Hostname() == "" || config.Insecure {
+		return nil, errDockerRecoveryUnavailable
+	}
+
+	if config.ServerName == "" {
+		config.ServerName = from.Hostname()
+	}
+
+	config.Timeout = dockerRecoveryProbeTimeout
+
+	return config, nil
 }
 
 func verifyDockerRecoveryEndpoint(ctx context.Context, config *rest.Config) error {

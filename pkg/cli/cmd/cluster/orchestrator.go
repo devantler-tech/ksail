@@ -1434,22 +1434,10 @@ func createAndVerifyProvisioner(
 	if err != nil {
 		return nil, dockerOffOr(cmd, ctx.ClusterCfg, getLocalRegistryDeps(), err)
 	}
-	if dockerRecovery {
-		err = useDockerRecoveryEndpoint(cmd.Context(), provisioner, ctx.ClusterCfg, clusterName)
-		if err != nil {
-			return nil, err
-		}
-	}
 
-	// Refresh kubeconfig from the remote provider if supported.
-	// This ensures the kubeconfig is available for component detection
-	// and subsequent Helm operations (CNI, GitOps installation).
-	refresher, ok := provisioner.(clusterprovisioner.KubeconfigRefresher)
-	if ok {
-		err = refreshAndVerifyKubeconfig(cmd, refresher, ctx.ClusterCfg, clusterName)
-		if err != nil {
-			return nil, err
-		}
+	err = configureUpdateKubeconfig(cmd, provisioner, ctx.ClusterCfg, clusterName, dockerRecovery)
+	if err != nil {
+		return nil, err
 	}
 
 	// EKS contexts are identity- and region-qualified. When the config leaves the
@@ -1473,6 +1461,29 @@ func createAndVerifyProvisioner(
 	}
 
 	return provisioner, nil
+}
+
+// configureUpdateKubeconfig prepares the working endpoint before component discovery and Helm.
+func configureUpdateKubeconfig(
+	cmd *cobra.Command,
+	provisioner clusterprovisioner.Provisioner,
+	clusterCfg *v1alpha1.Cluster,
+	clusterName string,
+	dockerRecovery bool,
+) error {
+	if dockerRecovery {
+		err := useDockerRecoveryEndpoint(cmd.Context(), provisioner, clusterCfg, clusterName)
+		if err != nil {
+			return err
+		}
+	}
+
+	refresher, ok := provisioner.(clusterprovisioner.KubeconfigRefresher)
+	if !ok {
+		return nil
+	}
+
+	return refreshAndVerifyKubeconfig(cmd, refresher, clusterCfg, clusterName)
 }
 
 // ensureConfiguredContextResolvable fails the update when the user pinned a kube

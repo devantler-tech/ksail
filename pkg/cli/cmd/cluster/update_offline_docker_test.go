@@ -50,16 +50,16 @@ func (f dockerRecoveryPreviewFactory) Create(
 func dockerRecoveryTestPeer(t *testing.T, token string) (*httptest.Server, *atomic.Bool) {
 	t.Helper()
 	authenticated := new(atomic.Bool)
-	survivor := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	survivor := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/version" || r.Header.Get("Authorization") != "Bearer "+token {
-			w.WriteHeader(http.StatusUnauthorized)
+			writer.WriteHeader(http.StatusUnauthorized)
 
 			return
 		}
 
 		authenticated.Store(true)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"gitVersion":"v1.38.0"}`))
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"gitVersion":"v1.38.0"}`))
 	}))
 	t.Cleanup(survivor.Close)
 
