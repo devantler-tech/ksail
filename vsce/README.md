@@ -45,6 +45,8 @@ If you have the older extension by devantler, uninstall it first.
 
 VSCodium, Cursor and Windsurf find it on [Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode).
 
+If Open VSX offers an older version, follow the [VSIX installation steps](#from-vsix) to install the latest release.
+
 ## Create your first local cluster
 
 1. Install the KSail CLI and start Docker. In a terminal, run `ksail --version`.
