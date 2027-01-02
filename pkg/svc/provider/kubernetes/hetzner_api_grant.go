@@ -113,6 +113,107 @@ func (p *Provider) readPriorExposureGrant(ctx context.Context, spec *APIExposure
 	return err
 }
 
+type nestedAPIPortRestore struct {
+	host       string
+	serviceUID types.UID
+	port       int32
+}
+
+// Remember the held port immediately before the Gateway retires its grant.
+func (p *Provider) rememberNestedAPIPort(
+	ctx context.Context, spec APIExposureSpec,
+) (nestedAPIPortRestore, error) {
+	if !spec.priorGrant {
+		return nestedAPIPortRestore{}, nil
+	}
+
+	service, err := p.nestedAPIService(ctx, spec.Namespace)
+	if apierrors.IsNotFound(err) {
+		return nestedAPIPortRestore{}, nil
+	}
+
+	if err != nil {
+		return nestedAPIPortRestore{}, err
+	}
+
+	port := restorableNestedAPIPort(service)
+	if port == 0 || !hasNestedAPIPortHold(service) {
+		return nestedAPIPortRestore{}, nil
+	}
+
+	host, err := p.ownedHetznerHost(ctx, readGrant)
+	if err != nil || host == "" {
+		return nestedAPIPortRestore{}, err
+	}
+
+	cloud := hetzner.NewProvider(p.hetznerClient)
+
+	granted, err := cloud.HasNestedAPIGrantForPort(ctx, host, spec.Namespace, int(port))
+	if err != nil {
+		return nestedAPIPortRestore{}, fmt.Errorf("verify previous nested API port: %w", err)
+	}
+
+	if !granted {
+		return nestedAPIPortRestore{}, nil
+	}
+
+	return nestedAPIPortRestore{host: host, serviceUID: service.UID, port: port}, nil
+}
+
+func restorableNestedAPIPort(service *corev1.Service) int32 {
+	if service.UID == "" || service.Labels[LabelManagedBy] != LabelManagedByValue ||
+		!service.DeletionTimestamp.IsZero() {
+		return 0
+	}
+
+	if service.Spec.Type != corev1.ServiceTypeNodePort &&
+		service.Spec.Type != corev1.ServiceTypeLoadBalancer {
+		return 0
+	}
+
+	return serviceAPINodePort(service)
+}
+
+// Restore only if the same managed Service still reserves its previous port. The lifecycle
+// lease remains held during compensation even if the request context has been canceled.
+func (p *Provider) restoreNestedAPIPort(
+	ctx context.Context, namespace string, prior nestedAPIPortRestore,
+) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
+	defer cancel()
+
+	service, err := p.nestedAPIService(ctx, namespace)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if service.UID != prior.serviceUID || restorableNestedAPIPort(service) != prior.port {
+		return nil
+	}
+
+	host, err := p.ownedHetznerHost(ctx, addGrant)
+	if err != nil || host != prior.host {
+		return err
+	}
+
+	cloud := hetzner.NewProvider(p.hetznerClient)
+
+	granted, err := cloud.HasNestedAPIGrant(ctx, host, namespace)
+	if err != nil {
+		return fmt.Errorf("verify nested API grant before restoring it: %w", err)
+	}
+
+	if granted {
+		return nil
+	}
+
+	return p.grantOwnedNestedAPIPort(ctx, host, service, true, &ExposureResult{Port: prior.port})
+}
+
 // grantNestedAPI admits the NodePort of the nested cluster in namespace on its owned Hetzner
 // host. The grant is keyed by namespace, which is unique on the host. Compensation removes
 // it only when this attempt created it and the firewall held no grant for the namespace

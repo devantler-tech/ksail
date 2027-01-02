@@ -39,6 +39,12 @@ func isNestedAPIRuleFor(rule hcloud.FirewallRule, nestedCluster string) bool {
 	return rule.Description != nil && *rule.Description == nestedAPIRuleDescription(nestedCluster)
 }
 
+func matchesInboundTCPPort(rule hcloud.FirewallRule, port string) bool {
+	return rule.Direction == hcloud.FirewallRuleDirectionIn &&
+		rule.Protocol == hcloud.FirewallRuleProtocolTCP &&
+		rule.Port != nil && *rule.Port == port
+}
+
 // kubernetesAPISourceIPs returns the sources of every inbound TCP rule for the host's
 // Kubernetes API, without duplicates and in rule order, and false when rules hold no such
 // rule. A grant then admits exactly the clients that can reach the host's own API.
@@ -49,10 +55,7 @@ func kubernetesAPISourceIPs(rules []hcloud.FirewallRule) ([]net.IPNet, bool) {
 	seen := map[string]bool{}
 
 	for _, rule := range rules {
-		if rule.Direction != hcloud.FirewallRuleDirectionIn ||
-			rule.Protocol != hcloud.FirewallRuleProtocolTCP ||
-			rule.Port == nil || *rule.Port != kubernetesAPIPort ||
-			isNestedAPIRule(rule) {
+		if !matchesInboundTCPPort(rule, kubernetesAPIPort) || isNestedAPIRule(rule) {
 			continue
 		}
 
@@ -241,6 +244,22 @@ func (p *Provider) HasNestedAPIGrant(
 	hostCluster string,
 	nestedCluster string,
 ) (bool, error) {
+	return p.hasNestedAPIGrant(ctx, hostCluster, nestedCluster, "")
+}
+
+// HasNestedAPIGrantForPort verifies that the existing grant is for this exact inbound TCP port.
+func (p *Provider) HasNestedAPIGrantForPort(
+	ctx context.Context,
+	hostCluster string,
+	nestedCluster string,
+	port int,
+) (bool, error) {
+	return p.hasNestedAPIGrant(ctx, hostCluster, nestedCluster, strconv.Itoa(port))
+}
+
+func (p *Provider) hasNestedAPIGrant(
+	ctx context.Context, hostCluster, nestedCluster, port string,
+) (bool, error) {
 	if nestedCluster == "" {
 		return false, fmt.Errorf("%w: nested cluster name is required", ErrInvalidNestedAPIGrant)
 	}
@@ -254,7 +273,14 @@ func (p *Provider) HasNestedAPIGrant(
 		return false, err
 	}
 
-	return len(withoutNestedAPIGrant(firewall.Rules, nestedCluster)) != len(firewall.Rules), nil
+	for _, rule := range firewall.Rules {
+		if isNestedAPIRuleFor(rule, nestedCluster) &&
+			(port == "" || matchesInboundTCPPort(rule, port)) {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
 // ownedHostFirewall returns the firewall of hostCluster, or ErrHostFirewallNotFound when it
