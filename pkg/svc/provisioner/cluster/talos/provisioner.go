@@ -140,6 +140,8 @@ type Provisioner struct {
 	options *Options
 	// dockerClient is used for Docker-specific operations (volume cleanup, port inspection).
 	dockerClient dockerclient.Client
+	// dockerAPIServer is the Kubernetes API address in the user's kubeconfig (KeepDockerAPIServer).
+	dockerAPIServer string
 	// infraProvider is the infrastructure provider for node operations (start/stop).
 	// If nil, falls back to dockerClient for backwards compatibility.
 	infraProvider provider.Provider

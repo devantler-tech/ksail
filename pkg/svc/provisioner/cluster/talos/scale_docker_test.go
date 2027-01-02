@@ -53,7 +53,7 @@ func TestRemoveDockerNodes_ControlPlaneCleanupFailurePreservesContainers(t *test
 						},
 					},
 				}, nil)
-			mockClient.On("ContainerInspect", mock.Anything, "cp-1").
+			mockClient.On("ContainerInspect", mock.Anything, mock.Anything).
 				Return(container.InspectResponse{}, nil).Maybe()
 			mockClient.On("ContainerStop", mock.Anything, mock.Anything, mock.Anything).
 				Return(nil).Maybe()
@@ -113,9 +113,19 @@ func newScaleProvisioner(
 ) *talosprovisioner.Provisioner {
 	t.Helper()
 
+	return newScaleProvisionerWithOptions(t, mockClient, talosprovisioner.NewOptions())
+}
+
+func newScaleProvisionerWithOptions(
+	t *testing.T,
+	mockClient *docker.MockAPIClient,
+	options *talosprovisioner.Options,
+) *talosprovisioner.Provisioner {
+	t.Helper()
+
 	configs := createTestTalosConfigs(t, "scale-cluster")
 
-	return talosprovisioner.NewProvisioner(configs, talosprovisioner.NewOptions()).
+	return talosprovisioner.NewProvisioner(configs, options).
 		WithDockerClient(mockClient).
 		WithLogWriter(io.Discard).
 		// Stub the post-create Talos API reachability wait: mock-created containers
@@ -144,6 +154,18 @@ func scaleDockerClient(
 ) *docker.MockAPIClient {
 	t.Helper()
 
+	return scaleDockerClientWith(t, networks, func(*container.Summary) {}, nodes...)
+}
+
+// scaleDockerClientWith is scaleDockerClient with a change to every existing node.
+func scaleDockerClientWith(
+	t *testing.T,
+	networks map[string]string,
+	change func(node *container.Summary),
+	nodes ...string,
+) *docker.MockAPIClient {
+	t.Helper()
+
 	existing := make([]container.Summary, 0, len(nodes))
 	for _, name := range nodes {
 		index, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
@@ -159,6 +181,7 @@ func scaleDockerClient(
 				},
 			},
 		})
+		change(&existing[len(existing)-1])
 	}
 
 	client := docker.NewMockAPIClient(t)
