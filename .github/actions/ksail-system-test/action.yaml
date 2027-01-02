@@ -737,6 +737,41 @@ runs:
         fi
         echo "✅ No unexpected changes detected (dry run)"
 
+    - name: 🧪 Talos Docker reports mirror-only changes
+      if: >-
+        inputs.distribution == 'Talos' && inputs.provider == 'Docker' && inputs.init == 'true' &&
+        inputs.create-binary == '' && inputs.args == '--name system-test-cluster --workers 1'
+      shell: bash
+      env:
+        K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
+      run: |
+        set -euo pipefail
+        cluster_args=(--distribution Talos --provider Docker --name system-test-cluster --workers 1)
+        read -r -a version_args <<< "${K8S_VERSION_FLAG:?missing pinned cluster versions}"
+        log_dir=${KSAIL_SYSTEM_TEST_LOG_DIR:-/tmp/ksail-system-test-logs}
+        mkdir -p "$log_dir" talos/cluster
+        ksail cluster diff "${cluster_args[@]}" --exit-code --output json > "$log_dir/talos-mirrors-baseline.json"
+        jq -es 'length == 1 and (.[0].recreateRequired == [])' "$log_dir/talos-mirrors-baseline.json" >/dev/null
+
+        patch=talos/cluster/system-test-mirror-drift.yaml
+        test ! -e "$patch"
+        trap 'rm -- "$patch"' EXIT
+        cat > "$patch" <<'EOF'
+        machine:
+          registries:
+            mirrors:
+              system-test.invalid:
+                endpoints:
+                  - https://mirror.system-test.invalid
+        EOF
+
+        ksail cluster diff "${cluster_args[@]}" --output json > "$log_dir/talos-mirrors-diff.json"
+        ksail cluster update "${cluster_args[@]}" "${version_args[@]}" --dry-run --output json > "$log_dir/talos-mirrors-plan.json"
+        for report in "$log_dir/talos-mirrors-diff.json" "$log_dir/talos-mirrors-plan.json"; do
+          jq -es 'length == 1 and (.[0].recreateRequired | any(.field == "machine.registries.mirrors"))' "$report" >/dev/null
+        done
+        echo 'The created mirrors did not require recreation. A new mirror required recreation in diff and dry run.'
+
     - name: 🧪 ksail cluster update
       id: cluster-update
       shell: bash
