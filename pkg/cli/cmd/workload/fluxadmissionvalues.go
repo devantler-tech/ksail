@@ -123,6 +123,82 @@ func knownForwardedFluxValue(template, rendered string, parent map[string]string
 	return strings.ReplaceAll(value, "\n", ""), true
 }
 
+func forwardedFluxConfigMap(
+	document map[string]any,
+	rendered []map[string]any,
+	parent map[string]string,
+) map[string]any {
+	written := unstructured.Unstructured{Object: document}
+	name, namespace := written.GetName(), written.GetNamespace()
+	data := fluxConfigMapSourceData(name, namespace, document)
+	if len(data) == 0 || fluxsubst.SubstitutionDisabled(document) {
+		return nil
+	}
+
+	expanded := uniqueRenderedFluxConfigMap(name, namespace, rendered)
+	if expanded == nil || !maps.Equal(written.GetAnnotations(), expanded.GetAnnotations()) {
+		return nil
+	}
+
+	renderedData := fluxConfigMapSourceData(name, namespace, expanded.Object)
+	if !applyForwardedFluxConfigMapData(data, renderedData, parent) {
+		return nil
+	}
+
+	updated := maps.Clone(document)
+	if err := unstructured.SetNestedStringMap(updated, data, "data"); err != nil {
+		return nil
+	}
+
+	return updated
+}
+
+func uniqueRenderedFluxConfigMap(
+	name, namespace string,
+	documents []map[string]any,
+) *unstructured.Unstructured {
+	var found *unstructured.Unstructured
+
+	for _, document := range documents {
+		object := &unstructured.Unstructured{Object: document}
+		if !matchesSubstitutionSource(object, "ConfigMap", namespace, name) {
+			continue
+		}
+
+		if found != nil {
+			return nil
+		}
+
+		found = object
+	}
+
+	return found
+}
+
+// Substitution must preserve the ConfigMap's data keys. Only replace values
+// whose templates can be evaluated from known inputs along the parent chain.
+func applyForwardedFluxConfigMapData(written, rendered, parent map[string]string) bool {
+	if len(written) != len(rendered) {
+		return false
+	}
+
+	changed := false
+
+	for key, template := range written {
+		renderedValue, present := rendered[key]
+		if !present {
+			return false
+		}
+
+		if value, found := knownForwardedFluxValue(template, renderedValue, parent); found {
+			written[key] = value
+			changed = true
+		}
+	}
+
+	return changed
+}
+
 // An inline value overrides the sources, also when it is unknown itself.
 func applyInlineFluxValues(values, inline map[string]string) {
 	for key, value := range inline {

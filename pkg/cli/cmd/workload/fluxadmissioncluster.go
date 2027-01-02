@@ -16,6 +16,11 @@ type fluxAdmissionApplication struct {
 	values  map[string]string
 }
 
+type fluxAdmissionParent struct {
+	values  map[string]string
+	sources []map[string]any
+}
+
 func (v *kustomizationValidator) fluxAdmissionApplications(ctx context.Context) (
 	map[string][]fluxAdmissionApplication, error,
 ) {
@@ -89,11 +94,19 @@ func (v *kustomizationValidator) collectFluxApplications(
 	parentCount := activeFluxParentCount(reached, deliveries)
 	// Folders are visited breadth-first, so the single parent of an unambiguous
 	// folder is visited before that folder. The root has no known parent values.
-	parents := map[string]map[string]string{root: nil}
+	parents := map[string]fluxAdmissionParent{root: {sources: sources}}
+	offset := 0
 
 	for _, dir := range reached {
-		parentValues, knownChain := parents[dir]
-		rendered := v.renderForwardedFluxDocuments(dir, parentValues)
+		parent, knownChain := parents[dir]
+		if !knownChain {
+			parent.sources = sources
+		}
+
+		documents := written[dir]
+		rendered := v.renderForwardedFluxDocuments(dir, parent.values)
+		sourceView := forwardedFluxConfigMaps(parent.sources, offset, documents, rendered, parent.values)
+		offset += len(documents)
 
 		for target, kustomizations := range deliveries[dir].applies {
 			for _, kustomization := range kustomizations {
@@ -101,10 +114,10 @@ func (v *kustomizationValidator) collectFluxApplications(
 					continue
 				}
 
-				source := writtenFluxKustomization(kustomization, written[dir], engine)
+				source := writtenFluxKustomization(kustomization, documents, engine)
 				candidate := writtenFluxKustomization(kustomization, rendered, nil)
-				forwarded := forwardedFluxValues(source, candidate, parentValues)
-				values := fluxAdmissionValues(source, sources, engine, forwarded)
+				forwarded := forwardedFluxValues(source, candidate, parent.values)
+				values := fluxAdmissionValues(source, sourceView, engine, forwarded)
 				applications[target] = append(applications[target], fluxAdmissionApplication{
 					cluster: cluster,
 					values:  values,
@@ -114,13 +127,47 @@ func (v *kustomizationValidator) collectFluxApplications(
 				// a parent delivered after admission. Keep the existing fallback.
 				if engine == nil && source != nil && knownChain && target != root &&
 					parentCount[target] == 1 {
-					parents[target] = values
+					parents[target] = fluxAdmissionParent{values: values, sources: sourceView}
 				}
 			}
 		}
 	}
 
 	return applications
+}
+
+// Replace only this folder's proven sources. The resulting view belongs to its
+// descendants, so visiting a sibling first cannot change that folder's values.
+func forwardedFluxConfigMaps(
+	sources []map[string]any,
+	offset int,
+	written, rendered []map[string]any,
+	parent map[string]string,
+) []map[string]any {
+	if len(rendered) == 0 {
+		return sources
+	}
+
+	var resolved []map[string]any
+
+	for index, document := range written {
+		forwarded := forwardedFluxConfigMap(document, rendered, parent)
+		if forwarded == nil {
+			continue
+		}
+
+		if resolved == nil {
+			resolved = slices.Clone(sources)
+		}
+
+		resolved[offset+index] = forwarded
+	}
+
+	if resolved == nil {
+		return sources
+	}
+
+	return resolved
 }
 
 func activeFluxParentCount(reached []string, deliveries map[string]fluxDelivery) map[string]int {

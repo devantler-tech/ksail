@@ -135,6 +135,11 @@ If the directory has no kustomizations to check, an explicit `--kyverno-policies
 you to add a `kustomization.yaml`. When `ksail.yaml` enables Kyverno by default, the same directory
 gets a warning and continues through ordinary YAML validation.
 
+When a parent Flux Kustomization fills in a ConfigMap that a child reads through `substituteFrom`,
+Kyverno checks use those values if KSail can trace them through a single chain of parents in the
+same cluster. Values that depend on an unavailable input or a possible admission mutation keep the
+offline fallback.
+
 Many Helm charts leave out the namespace, because Helm fills it in. An object that a `HelmRelease`
 renders without a namespace is therefore checked in the namespace of its release. KSail cannot tell
 whether a custom resource has a namespace, so it leaves those as the chart renders them.
