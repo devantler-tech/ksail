@@ -1518,6 +1518,8 @@ func (p *Provisioner) applyInPlaceConfigChanges(
 		}
 	}
 
+	p.unsettledNode = ""
+
 	return p.applyNodesInOrder(ctx, nodes, func(node nodeWithRole) error {
 		return p.applyNodeConfig(ctx, node, secretsSource, result)
 	})
@@ -1544,7 +1546,7 @@ func (p *Provisioner) fetchSecretsSource(
 // config and applies the result (NO_REBOOT), recording success or failure. The
 // secretsSource (a control-plane config) supplies the cluster PKI for the rebuild;
 // see buildDesiredNodeConfig. The returned error is non-nil only when no further
-// node may be changed (see applyAndSettleAPIServer).
+// node may be changed (see applyAndSettleNodeRuntime and applyAndSettleAPIServer).
 func (p *Provisioner) applyNodeConfig(
 	ctx context.Context,
 	node nodeWithRole,
@@ -1565,10 +1567,12 @@ func (p *Provisioner) applyNodeConfig(
 		return stopAtUnreadControlPlane(node, "build desired config", err)
 	}
 
-	err = p.applyAndSettleAPIServer(ctx, node, running, desired, func() error {
-		return p.applyConfigWithMode(
-			ctx, node.IP, desired, machineapi.ApplyConfigurationRequest_NO_REBOOT,
-		)
+	err = p.applyAndSettleNodeRuntime(ctx, node, running, desired, func() error {
+		return p.applyAndSettleAPIServer(ctx, node, running, desired, func() error {
+			return p.applyConfigWithMode(
+				ctx, node.IP, desired, machineapi.ApplyConfigurationRequest_NO_REBOOT,
+			)
+		})
 	})
 	if err != nil {
 		p.recordNodeConfigFailure(node, result, fmt.Sprintf("apply %s config: %v", node.Role, err))
