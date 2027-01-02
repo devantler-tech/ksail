@@ -61,7 +61,8 @@ func OpenRegularFileWithin(basePath, relPath string) (*os.File, error) {
 }
 
 func openRegularFile(root *os.Root, name string) (*os.File, error) {
-	if err := checkRegularFilePath(root, name); err != nil {
+	err := checkRegularFilePath(root, name)
+	if err != nil {
 		return nil, err
 	}
 
