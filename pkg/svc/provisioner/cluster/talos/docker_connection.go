@@ -119,9 +119,56 @@ func (p *Provisioner) forcedKubernetesEndpoint(ctx context.Context) string {
 	return endpoint
 }
 
-// kubernetesEndpoint returns the Kubernetes API address the version check and the
-// Kubernetes upgrade use. An empty one leaves the address in the cluster's own kubeconfig in
-// place, which is the floating IP when the cluster has one. That is the better address while
+// kubernetesVersionEndpoints picks an alternate address for an authenticated version read.
+// After a Docker control plane with the published port is removed, a reachable surviving
+// node can answer directly. Keep the cluster's kubeconfig as a fallback.
+func (p *Provisioner) kubernetesVersionEndpoints(ctx context.Context, nodeIP string) []string {
+	endpoint := p.kubernetesEndpoint(ctx)
+	if endpoint != "" || !p.isDockerProvider() || p.dockerClient == nil {
+		return []string{endpoint}
+	}
+	if direct := p.reachableDockerKubernetesEndpoint(ctx, nodeIP); direct != "" {
+		return []string{direct, endpoint}
+	}
+
+	return []string{endpoint}
+}
+
+func (p *Provisioner) reachableDockerKubernetesEndpoint(ctx context.Context, nodeIP string) string {
+	_, err := netip.ParseAddr(nodeIP)
+	if err != nil ||
+		p.apiEndpointReachabilityCheck(ctx, nodeIP, kubernetesEndpointProbeTimeout) != nil {
+		return ""
+	}
+
+	return net.JoinHostPort(nodeIP, strconv.Itoa(kubernetesAPIPort))
+}
+
+// DockerRecoveryEndpoints finds reachable Kubernetes endpoints on the cluster's Docker
+// control planes. The caller must verify them with the managed kubeconfig before use.
+func (p *Provisioner) DockerRecoveryEndpoints(ctx context.Context, clusterName string) ([]string, error) {
+	nodes, err := p.getNodesByRole(ctx, clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("list control planes for Docker recovery: %w", err)
+	}
+
+	var endpoints []string
+
+	for _, node := range nodes {
+		if node.Role != RoleControlPlane {
+			continue
+		}
+
+		if endpoint := p.reachableDockerKubernetesEndpoint(ctx, node.IP); endpoint != "" {
+			endpoints = append(endpoints, "https://"+endpoint)
+		}
+	}
+
+	return endpoints, nil
+}
+
+// kubernetesEndpoint returns the preferred Kubernetes API address. An empty one keeps
+// the cluster's kubeconfig address, which is the floating IP when present. It is preferred while
 // it answers: an upgrade restarts the API server of every control plane in turn, and the
 // floating IP moves away from the one that is down. Both run before an update can repair an
 // offline floating IP, so they go through a control plane that answers until then
