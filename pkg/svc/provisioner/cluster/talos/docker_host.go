@@ -67,10 +67,10 @@ func CheckDockerHostKernel(
 
 	info, err := client.Info(ctx)
 
-	var major, minor int
+	var supported bool
 
 	if err == nil {
-		_, err = fmt.Sscanf(info.KernelVersion, "%d.%d", &major, &minor)
+		supported, err = supportsTalosDockerKernel(info.KernelVersion)
 	}
 
 	if err != nil {
@@ -84,7 +84,7 @@ func CheckDockerHostKernel(
 		return nil //nolint:nilerr // An unknown kernel may well work; the warning says what to check.
 	}
 
-	if major > minKernelMajor || (major == minKernelMajor && minor >= minKernelMinor) {
+	if supported {
 		return nil
 	}
 
@@ -94,6 +94,17 @@ func CheckDockerHostKernel(
 			"such as v1.13.10, or use another distribution such as K3s",
 		ErrDockerHostKernelTooOld, minKernelMajor, minKernelMinor, info.KernelVersion,
 	)
+}
+
+func supportsTalosDockerKernel(kernel string) (bool, error) {
+	var major, minor int
+
+	_, err := fmt.Sscanf(kernel, "%d.%d", &major, &minor)
+	if err != nil {
+		return false, fmt.Errorf("parse Linux kernel version %q: %w", kernel, err)
+	}
+
+	return major > minKernelMajor || (major == minKernelMajor && minor >= minKernelMinor), nil
 }
 
 // overlayVolumePath is the folder Talos mounts an overlay on. The Talos SDK keeps that list in an

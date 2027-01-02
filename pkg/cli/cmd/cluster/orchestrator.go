@@ -108,12 +108,12 @@ func newUpdateOrchestrator(
 // desired configuration, then applies changes in-place where possible, falling
 // back to cluster recreation when necessary.
 func (o *updateOrchestrator) run(outputTimer timer.Timer) error {
-	provisioner, restore, err := createProvisionerKeepingFloatingIP(o.cmd, o.ctx, o.clusterName)
+	provisioner, cleanup, err := o.prepareProvisioner()
 	if err != nil {
 		return err
 	}
 
-	defer restore()
+	defer cleanup()
 
 	// An implicit EKS context must be the one eksctl wrote, or every drift probe
 	// reads nothing and update cannot inspect the cluster it would change.
@@ -2577,6 +2577,16 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 	provisioner, _, err := factory.Create(o.cmd.Context(), o.ctx.ClusterCfg)
 	if err != nil {
 		return fmt.Errorf("failed to create provisioner: %w", err)
+	}
+
+	if checker, ok := provisioner.(clusterprovisioner.CreateChecker); ok {
+		err := checker.CheckCreate(o.cmd.Context())
+		if err != nil {
+			return fmt.Errorf(
+				"check cluster creation before deleting the existing cluster: %w",
+				err,
+			)
+		}
 	}
 
 	o.showRecreatedImage()

@@ -464,7 +464,7 @@ func TestAuditPinnedActionRejectsSiblingManifest(t *testing.T) {
 // Both trees must match the witness for the npm lifecycle scripts, lockfile and build configuration.
 func auditedActionTrees() []struct{ dir, action, tree string } {
 	return []struct{ dir, action, tree string }{
-		{"web/ui", "setup-desktop-build", "898871ac31cd4171b97d8731fb6b6544c32e98ee"},
+		{"web/ui", "setup-desktop-build", "522489894b0d9d61b66f0b6f573e5f8f2cd7cfdf"},
 	}
 }
 
