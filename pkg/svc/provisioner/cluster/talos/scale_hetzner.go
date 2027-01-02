@@ -341,7 +341,13 @@ func (p *Provisioner) removeHetznerNodes(
 		return p.removeHetznerWorkers(ctx, clusterName, hzProvider, existing, count, result)
 	}
 
-	return p.removeHetznerControlPlanes(ctx, clusterName, hzProvider, existing[len(existing)-count:], result)
+	return p.removeHetznerControlPlanes(
+		ctx,
+		clusterName,
+		hzProvider,
+		existing[len(existing)-count:],
+		result,
+	)
 }
 
 func (p *Provisioner) removeHetznerControlPlanes(
@@ -397,6 +403,7 @@ func (p *Provisioner) removeHetznerControlPlane(
 	}
 
 	names := poolServerNames{outgoing: outgoing, recycled: removed}
+
 	_, err = p.waitForPoolServerStorage(ctx, clientset, storage, names, p.drainTimeout())
 	if err != nil {
 		return err
