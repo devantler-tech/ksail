@@ -115,7 +115,11 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 			network.Servers = []int64{api.attachedServerID}
 		}
 
-		writeJSONResponse(t, writer, schema.NetworkListResponse{Networks: []schema.Network{network}})
+		writeJSONResponse(
+			t,
+			writer,
+			schema.NetworkListResponse{Networks: []schema.Network{network}},
+		)
 	})
 	mux.HandleFunc("DELETE /networks/{id}", func(writer http.ResponseWriter, _ *http.Request) {
 		assert.Equal(
