@@ -27,6 +27,7 @@ export const extensions: string[] = [];
 export const state = {
   config: "",
   configContents: "" as string | undefined,
+  configSources: new Map<string, string | undefined>(),
   list: "[]",
   updatePreview: { stdout: "", stderr: "" },
   beforeWarningAnswer: undefined as (() => void) | undefined,
@@ -37,13 +38,19 @@ export const workspace = {
 };
 
 export async function lstat(file: string) {
-  if (file !== state.config) { throw Object.assign(new Error(), { code: "ENOENT" }); }
+  if (file !== state.config && !state.configSources.has(file)) {
+    throw Object.assign(new Error(), { code: "ENOENT" });
+  }
+  return { isDirectory: () => false };
 }
+
+export const stat = lstat;
 
 export async function readFile(file: string) {
   await lstat(file);
-  if (state.configContents === undefined) { throw Object.assign(new Error(), { code: "EACCES" }); }
-  return Buffer.from(state.configContents);
+  const contents = file === state.config ? state.configContents : state.configSources.get(file);
+  if (contents === undefined) { throw Object.assign(new Error(), { code: "EACCES" }); }
+  return Buffer.from(contents);
 }
 
 export function spawn(_file: string, args: string[], options: { cwd: string }) {
