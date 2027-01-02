@@ -284,6 +284,10 @@ refuse update mode and independently compare the checked-in notice set in the
 existing audit; stale or missing data must fail, not be repaired silently.
 Reviewed recipient-only applicability facts
 live in `.github/go-notice-materials.json`; they never change package admission.
+When you can't run the generator, let CI do it: on a pull request by `devantler` or one of our two Apps, the
+failed job "🔐 Audit Shipped Dependency Graphs" keeps the complete new notices as an artifact. It also prints the change
+in its log, between `GO-NOTICES-PACK-BEGIN` and `GO-NOTICES-PACK-END`, with the commands that apply it. Commit the
+result on the same head, and the audit compares it again.
 **Dependabot's Go module updates always fail until the notices are regenerated.** Routine ones
 arrive in one `go-modules` pull request. Run
 `gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>` on a branch

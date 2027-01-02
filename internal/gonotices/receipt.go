@@ -8,6 +8,8 @@ import (
 	"slices"
 )
 
+const noticeReceiptPath = ".github/go-notice-receipts.json"
+
 type targetReceipt struct {
 	Target         string `json:"target"`
 	NoticesSHA256  string `json:"noticesSha256"`
@@ -46,7 +48,7 @@ func WriteReceipt(root string, payloads map[string]Payload) (err error) {
 		}
 	}()
 
-	return writeRecipientFile(directory, ".github/go-notice-receipts.json", data)
+	return writeRecipientFile(directory, noticeReceiptPath, data)
 }
 
 // VerifyReceipt compares all eight independently generated target expectations.
@@ -56,7 +58,7 @@ func VerifyReceipt(root string, payloads map[string]Payload) error {
 		return err
 	}
 
-	actual, err := readMaterial(root, ".github/go-notice-receipts.json")
+	actual, err := readMaterial(root, noticeReceiptPath)
 	if err != nil || !bytes.Equal(actual, expected) {
 		return ErrIncomplete
 	}
@@ -162,7 +164,7 @@ func matchReceipt(root, target string, payload Payload) error {
 }
 
 func readGeneratedReceipt(root string) (generatedReceipt, error) {
-	data, err := readMaterial(root, ".github/go-notice-receipts.json")
+	data, err := readMaterial(root, noticeReceiptPath)
 	if err != nil {
 		return generatedReceipt{}, ErrIncomplete
 	}

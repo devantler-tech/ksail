@@ -106,9 +106,10 @@ func TestReleasedGoDependencyLicenses(t *testing.T) {
 	}
 
 	audit := newLicenseNoticeAudit(t, root, goRoot, goVersion)
+	targets := noticeAuditTargets(t, root)
 	generated := map[string]gonotices.Payload{}
 
-	for _, target := range noticeAuditTargets(t, root) {
+	for _, target := range targets {
 		t.Run(target.name, func(t *testing.T) {
 			t.Setenv("GOOS", target.platform.goos)
 			t.Setenv("GOARCH", target.platform.goarch)
@@ -128,17 +129,24 @@ func TestReleasedGoDependencyLicenses(t *testing.T) {
 		)
 	}
 
+	if audit.preserveCandidate {
+		audit.compareWithNoticeCandidate(t, targets, generated)
+
+		return
+	}
+
 	audit.verifyReceipt(t, generated)
 }
 
 type licenseNoticeAudit struct {
-	root           string
-	classifier     *strictLicenseClassifier
-	notices        *gonotices.Collector
-	policy         licensepolicy.Policy
-	materialPolicy gonotices.MaterialPolicy
-	toolchain      gonotices.Toolchain
-	update         bool
+	root              string
+	classifier        *strictLicenseClassifier
+	notices           *gonotices.Collector
+	policy            licensepolicy.Policy
+	materialPolicy    gonotices.MaterialPolicy
+	toolchain         gonotices.Toolchain
+	update            bool
+	preserveCandidate bool
 }
 
 func newLicenseNoticeAudit(t *testing.T, root, goRoot, goVersion string) *licenseNoticeAudit {
@@ -167,6 +175,8 @@ func newLicenseNoticeAudit(t *testing.T, root, goRoot, goVersion string) *licens
 		) {
 		t.Fatal("hosted CI must compare committed recipient material, not regenerate it")
 	}
+
+	audit.preserveCandidate = noticeCandidateRequested(audit.update)
 
 	audit.materialPolicy, err = gonotices.LoadMaterialPolicy(root)
 	if err != nil {
@@ -280,7 +290,10 @@ func (audit *licenseNoticeAudit) targetPayload(
 		t.Fatal(err)
 	}
 
-	audit.storePayload(t, target.name, payload)
+	if !audit.preserveCandidate {
+		audit.storePayload(t, target.name, payload)
+	}
+
 	t.Logf("source inventory %s; recipient material %s; text=%d manifest=%d bytes",
 		loaded.Sub(started), time.Since(loaded), len(payload.Text), len(payload.Manifest))
 
@@ -359,6 +372,11 @@ func noticeTargetToolchain(base gonotices.Toolchain, packages []goListPackage) g
 	return selected
 }
 
+const (
+	staleNoticeMessage  = "recipient Go material is missing, stale or unsafe; regenerate through the audited owner"
+	staleReceiptMessage = "eight-target recipient hash receipt is missing or stale; regenerate through the audited owner"
+)
+
 func (audit *licenseNoticeAudit) storePayload(
 	t *testing.T,
 	target string,
@@ -374,9 +392,7 @@ func (audit *licenseNoticeAudit) storePayload(
 	}
 
 	if err != nil {
-		t.Fatal(
-			"recipient Go material is missing, stale or unsafe; regenerate through the audited owner",
-		)
+		t.Fatal(staleNoticeMessage)
 	}
 }
 
@@ -394,9 +410,51 @@ func (audit *licenseNoticeAudit) verifyReceipt(
 	}
 
 	if err != nil {
-		t.Fatal(
-			"eight-target recipient hash receipt is missing or stale; regenerate through the audited owner",
-		)
+		t.Fatal(staleReceiptMessage)
+	}
+}
+
+func noticeCandidateRequested(update bool) bool {
+	return !update && os.Getenv("KSAIL_PRESERVE_NOTICE_CANDIDATE") == "1" &&
+		validLicenseReportPath(os.Getenv("KSAIL_GO_LICENSE_REPORT_DIR"), os.Getenv("RUNNER_TEMP"))
+}
+
+func (audit *licenseNoticeAudit) compareWithNoticeCandidate(
+	t *testing.T,
+	targets []licenseTarget,
+	generated map[string]gonotices.Payload,
+) {
+	t.Helper()
+
+	if len(generated) != len(targets) {
+		t.Fatal("notice candidate comparison requires all eight audited targets")
+	}
+
+	for _, target := range targets {
+		err := gonotices.Verify(audit.root, target.name, generated[target.name])
+		if err != nil {
+			t.Errorf("%s: %s", target.name, staleNoticeMessage)
+		}
+	}
+
+	err := gonotices.VerifyReceipt(audit.root, generated)
+	if err != nil {
+		t.Error(staleReceiptMessage)
+	}
+
+	if !t.Failed() {
+		return
+	}
+
+	preserved, err := gonotices.PreserveCandidate(audit.root, licenseReportRoot(t), generated)
+	if err != nil {
+		t.Error("cannot preserve a complete notice candidate")
+
+		return
+	}
+
+	if preserved {
+		t.Log("preserved a complete notice candidate for review")
 	}
 }
 
@@ -828,7 +886,19 @@ func licenseReportRoot(t *testing.T) *os.Root {
 		t.Fatal("cannot create license report directory")
 	}
 
-	return licenseDirectoryRoot(t, configured)
+	info, err := runner.Lstat(licenseReportFolder)
+	if err != nil || !info.IsDir() {
+		t.Fatal("license report output must be an ordinary directory")
+	}
+
+	root, err := runner.OpenRoot(licenseReportFolder)
+	if err != nil {
+		t.Fatal("cannot open scoped license directory")
+	}
+
+	closeLicenseDirectoryAfterTest(t, root)
+
+	return root
 }
 
 func validLicenseReportPath(configured, temporary string) bool {
@@ -846,14 +916,20 @@ func licenseDirectoryRoot(t *testing.T, directory string) *os.Root {
 		t.Fatal("cannot open scoped license directory")
 	}
 
+	closeLicenseDirectoryAfterTest(t, root)
+
+	return root
+}
+
+func closeLicenseDirectoryAfterTest(t *testing.T, root *os.Root) {
+	t.Helper()
+
 	t.Cleanup(func() {
 		closeErr := root.Close()
 		if closeErr != nil {
 			t.Error("cannot close scoped license directory")
 		}
 	})
-
-	return root
 }
 
 func reviewedGoLicensePolicy(t *testing.T, root string) licensepolicy.Policy {

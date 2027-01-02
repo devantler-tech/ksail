@@ -3407,12 +3407,26 @@ jobs:
           fi
           git fetch --quiet --no-tags --depth=1 https://github.com/devantler-tech/ksail.git "${pins[@]}"
 
+      - name: Select candidate Go notice evidence
+        id: notice-candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          case "$PR_AUTHOR" in
+            devantler|'botantler-1[bot]'|'botantler-2[bot]')
+              printf 'enabled=1\n' >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
       - name: 🔐 Audit Shipped Dependency Graphs
         id: audit
         # Release files are outside Go's test-cache inputs; always execute the audit.
         # Go source admission and redistribution scope: .github/go-license-policy.md.
         env:
           KSAIL_GO_LICENSE_REPORT_DIR: ${{ runner.temp }}/ksail-go-licenses
+          KSAIL_PRESERVE_NOTICE_CANDIDATE: ${{ steps.notice-candidate.outputs.enabled }}
           KSAIL_REQUIRE_PINNED_ACTION_COMMITS: "true"
         run: go test ./pkg/client/kubescape/... -count=1
 
@@ -3424,6 +3438,47 @@ jobs:
           path: ${{ runner.temp }}/ksail-go-licenses/*.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: 📤 Preserve candidate Go notices
+        if: ${{ always() && steps.audit.outcome == 'failure' && steps.notice-candidate.outputs.enabled == '1' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-notices-candidate-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/.github/go-notice-receipts.json
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/THIRD_PARTY_NOTICES.txt
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/manifest.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # A scheduled agent can read a job's log but can't download its artifacts.
+      - name: 🧾 Print the notice change for the log
+        if: ${{ always() && steps.audit.outcome == 'failure' && steps.notice-candidate.outputs.enabled == '1' }}
+        shell: bash
+        env:
+          CANDIDATE: ${{ runner.temp }}/ksail-go-licenses/notice-candidate
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ -d "$CANDIDATE" ]] || { echo "There is no notice candidate."; exit 0; }
+          cp -R "$CANDIDATE/." .
+          git add --all -- notices/go .github/go-notice-receipts.json
+          # A manifest is one long line, so a patch would hold each of them twice. A pack holds the differences.
+          tree="$(git write-tree)"
+          pack="$(mktemp)"
+          commit="$(git -c user.name=ci -c user.email=ci@localhost commit-tree "$tree" -p HEAD -m notices)"
+          printf '%s\n^HEAD\n' "$commit" | git pack-objects --quiet --revs --thin --stdout >"$pack"
+          if (($(wc -c <"$pack") > 4194304)); then
+            echo "::warning::The notice change is too large for the log. Use the artifact."
+            exit 0
+          fi
+          echo "Decode the lines below on a checkout of ${HEAD_SHA}, then take the files from the tree:"
+          echo "  base64 -d | git index-pack --fix-thin --stdin"
+          echo "  git checkout ${tree} -- notices/go .github/go-notice-receipts.json"
+          echo "GO-NOTICES-PACK-BEGIN"
+          base64 <"$pack"
+          echo "GO-NOTICES-PACK-END"
 
   local-recovery-trial:
     name: 🧪 Local Connection Recovery Acceptance
