@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -105,7 +106,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateNormalMode(msg, visible)
 	case tea.PasteMsg:
 		if m.filterActive {
-			return m.appendFilterText(msg.Content), nil
+			return m.appendFilterText(singleLine(msg.Content)), nil
 		}
 	}
 
@@ -145,7 +146,8 @@ func (m Model) View() tea.View {
 	// Keep the height of the full list with its filter line. Bubble Tea v2 leaves old lines on
 	// the screen when a view gets shorter.
 	tallest := len(m.items) + titleLines + filterLines
-	content.WriteString(strings.Repeat("\n", tallest-strings.Count(content.String(), "\n")+1))
+	missing := tallest - strings.Count(content.String(), "\n")
+	content.WriteString(strings.Repeat("\n", max(missing, 0)+1))
 
 	if m.filterActive {
 		content.WriteString(normalStyle.Render("↑/↓ navigate • enter select • esc clear filter"))
@@ -255,6 +257,18 @@ func (m Model) appendFilterText(text string) Model {
 	m.cursor = 0
 
 	return m
+}
+
+// singleLine makes pasted text fit the filter's one line, without control characters that the
+// terminal would obey.
+func singleLine(text string) string {
+	return strings.Map(func(char rune) rune {
+		if unicode.IsPrint(char) {
+			return char
+		}
+
+		return -1
+	}, strings.Join(strings.Fields(text), " "))
 }
 
 func (m Model) moveCursorUp() Model {

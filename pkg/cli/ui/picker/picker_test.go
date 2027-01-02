@@ -1,6 +1,7 @@
 package picker_test
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -242,6 +243,36 @@ func TestModel_FilterMode_UsesKeyTextAndPaste(t *testing.T) {
 	mdl = assertModel(t, updated)
 	assert.Equal(t, "beta β", mdl.Selected())
 	assert.NotNil(t, cmd)
+}
+
+func TestModel_FilterMode_PasteStaysOnOneLine(t *testing.T) {
+	t.Parallel()
+
+	for pasted, want := range map[string]string{
+		"a\nb\nc":          "a b c",
+		"alpha\r\n":        "alpha",
+		"al\x1b[2Jpha\x07": "al[2Jpha",
+	} {
+		mdl := picker.NewModel("Pick:", []string{"alpha"})
+		height := strings.Count(mdl.View().Content, "\n")
+
+		for _, msg := range []tea.Msg{
+			tea.KeyPressMsg{Code: '/', Text: "/"},
+			tea.PasteMsg{Content: pasted},
+		} {
+			updated, _ := mdl.Update(msg)
+			mdl = assertModel(t, updated)
+		}
+
+		assert.Equal(t, want, mdl.Filter())
+		assert.Equal(t, height, strings.Count(mdl.View().Content, "\n"))
+	}
+}
+
+func TestModel_View_SurvivesAnItemWithManyLines(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, picker.NewModel("Pick:", []string{"a\nb\nc\nd\ne"}).View().Content, "cancel")
 }
 
 func TestModel_FilterMode_BackspaceRemovesChar(t *testing.T) {
