@@ -1,0 +1,42 @@
+<script>
+  type StarlightTabs = HTMLElement & {
+    tabs: HTMLAnchorElement[];
+    panels: HTMLElement[];
+    switchTab(tab: HTMLAnchorElement, index: number, shouldSync: boolean): void;
+  };
+
+  function showLinkedTab() {
+    let id: string;
+    try {
+      id = decodeURIComponent(window.location.hash.slice(1));
+    } catch {
+      return;
+    }
+    if (!id) return;
+
+    const target = document.getElementById(id);
+    const panel = target?.closest<HTMLElement>('[role="tabpanel"]');
+    if (!target || !panel?.hidden) return;
+
+    const tabs = panel.closest<StarlightTabs>("starlight-tabs");
+    if (typeof tabs?.switchTab !== "function") return;
+    const index = tabs.panels.indexOf(panel);
+    const tab = tabs.tabs[index];
+    if (!tab) return;
+
+    // Let Starlight update selection and keyboard order without shifting focus to the tab.
+    tabs.switchTab(tab, index, false);
+    target.scrollIntoView();
+  }
+
+  await customElements.whenDefined("starlight-tabs");
+  showLinkedTab();
+  window.addEventListener("hashchange", showLinkedTab);
+
+  // The fragment can stay the same if a reader switches tabs and clicks the contents link again.
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (link?.getAttribute("href") === window.location.hash) showLinkedTab();
+  });
+</script>
