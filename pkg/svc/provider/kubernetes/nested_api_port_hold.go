@@ -80,11 +80,22 @@ func (p *Provider) setNestedAPIPortHold(
 		})
 	}
 
-	_, err := p.client.CoreV1().
+	persisted, err := p.client.CoreV1().
 		Services(service.Namespace).
 		Update(ctx, updated, metav1.UpdateOptions{})
 	if err != nil {
 		return fmt.Errorf("update the API service firewall reservation: %w", err)
+	}
+
+	return verifyNestedAPIPortReservation(service, persisted, hold)
+}
+
+func verifyNestedAPIPortReservation(original, persisted *corev1.Service, hold bool) error {
+	if hold && (persisted == nil || persisted.UID != original.UID ||
+		persisted.Labels[LabelManagedBy] != LabelManagedByValue ||
+		!persisted.DeletionTimestamp.IsZero() || !hasNestedAPIPortHold(persisted) ||
+		serviceAPINodePort(persisted) != serviceAPINodePort(original)) {
+		return fmt.Errorf("verify the API service firewall reservation: %w", errUnverifiedNestedAPIPort)
 	}
 
 	return nil
