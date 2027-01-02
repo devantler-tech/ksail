@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
@@ -32,7 +33,36 @@ name: registry.example.com
 username: robot
 password: first-password
 `
+	runningMirrorPatch = `machine:
+  registries:
+    mirrors:
+      mirrored.example.com:
+        endpoints:
+          - http://mirror:5000
+`
+	declaredMirrorsPatch = `machine:
+  registries:
+    mirrors:
+      registry.example.com:
+        endpoints:
+          - https://mirror.example.com
+      mirrored.example.com:
+        endpoints:
+          - https://replacement.example.com
+`
 )
+
+func registryTestProvisioner(
+	t *testing.T,
+	patches ...talosconfigmanager.Patch,
+) *talosprovisioner.Provisioner {
+	t.Helper()
+
+	configs, err := talosconfigmanager.NewDefaultConfigsWithPatches(patches)
+	require.NoError(t, err)
+
+	return talosprovisioner.NewProvisioner(configs, nil)
+}
 
 // desiredFor rebuilds the config KSail wants on a node that runs the given config,
 // from the given patch files.
@@ -43,10 +73,7 @@ func desiredFor(
 ) talosconfig.Provider {
 	t.Helper()
 
-	configs, err := talosconfigmanager.NewDefaultConfigsWithPatches(patches)
-	require.NoError(t, err)
-
-	desired, err := talosprovisioner.NewProvisioner(configs, nil).BuildDesiredNodeConfigForTest(
+	desired, err := registryTestProvisioner(t, patches...).BuildDesiredNodeConfigForTest(
 		running, running, talosprovisioner.RoleControlPlane,
 	)
 	require.NoError(t, err)
@@ -135,29 +162,13 @@ func TestBuildDesiredNodeConfig_ReportsAChangedRegistrySecret(t *testing.T) {
 	}
 }
 
-// TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror verifies that a
-// new mirror and its sign-in reach the desired config while an existing mirror
-// keeps its running configuration.
-func TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror(t *testing.T) {
+// TestBuildDesiredNodeConfig_HetznerKeepsNewMirror verifies that a new mirror and
+// its sign-in reach the desired config while an existing mirror keeps its running
+// configuration.
+func TestBuildDesiredNodeConfig_HetznerKeepsNewMirror(t *testing.T) {
 	t.Parallel()
 
-	runningMirror := sysctlPatch(`machine:
-  registries:
-    mirrors:
-      mirrored.example.com:
-        endpoints:
-          - http://mirror:5000
-`)
-	declaredMirrors := sysctlPatch(`machine:
-  registries:
-    mirrors:
-      registry.example.com:
-        endpoints:
-          - https://mirror.example.com
-      mirrored.example.com:
-        endpoints:
-          - https://replacement.example.com
-`)
+	runningMirror := sysctlPatch(runningMirrorPatch)
 
 	for name, running := range map[string]talosconfig.Provider{
 		"node has the sign-in": runningFromPatches(t, runningMirror,
@@ -171,7 +182,13 @@ func TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror(t *testing.T) 
 			require.Contains(t, runningMirrors, mirroredRegistryHost)
 			require.NotContains(t, runningMirrors, patchedRegistryHost)
 
-			desired := desiredFor(t, running, sysctlPatch(registryAuthBlockPatch), declaredMirrors)
+			provisioner := registryTestProvisioner(
+				t, sysctlPatch(registryAuthBlockPatch), sysctlPatch(declaredMirrorsPatch),
+			).WithHetznerOptions(v1alpha1.OptionsHetzner{})
+			desired, err := provisioner.BuildDesiredNodeConfigForTest(
+				running, running, talosprovisioner.RoleControlPlane,
+			)
+			require.NoError(t, err)
 			assert.Contains(t, desired.RegistryAuthConfigs(), patchedRegistryHost)
 
 			desiredMirrors := desired.RegistryMirrorConfigs()
@@ -189,6 +206,21 @@ func TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror(t *testing.T) 
 			assert.NotContains(t, diff, "https://replacement.example.com")
 		})
 	}
+}
+
+func TestBuildDesiredNodeConfig_DockerKeepsRunningMirrors(t *testing.T) {
+	t.Parallel()
+
+	running := runningFromPatches(t, sysctlPatch(runningMirrorPatch))
+	runningMirrors := running.RegistryMirrorConfigs()
+	require.Contains(t, runningMirrors, mirroredRegistryHost)
+	require.NotContains(t, runningMirrors, patchedRegistryHost)
+
+	desired := desiredFor(t, running,
+		sysctlPatch(registryAuthBlockPatch), sysctlPatch(declaredMirrorsPatch))
+
+	assert.Contains(t, desired.RegistryAuthConfigs(), patchedRegistryHost)
+	assert.Equal(t, runningMirrors, desired.RegistryMirrorConfigs())
 }
 
 // TestBuildDesiredNodeConfig_KeepsTheSignInOfAMirror verifies that the sign-in KSail

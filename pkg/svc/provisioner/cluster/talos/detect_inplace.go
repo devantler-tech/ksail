@@ -459,7 +459,9 @@ func (p *Provisioner) finishDesiredNodeConfig(
 		return nil, err
 	}
 
-	grafted, err := graftNodeManagedSectionsFor(desired, running, !p.revertFloatingIPEndpoint)
+	grafted, err := graftNodeManagedSectionsFor(
+		desired, running, !p.revertFloatingIPEndpoint, p.hetznerOpts != nil,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -637,7 +639,7 @@ func alignKubernetesVersion(
 func graftNodeManagedSections(
 	desired, running talosconfig.Provider,
 ) (talosconfig.Provider, error) {
-	return graftNodeManagedSectionsFor(desired, running, true)
+	return graftNodeManagedSectionsFor(desired, running, true, false)
 }
 
 // graftNodeManagedSectionsFor grafts the node-managed sections, including the
@@ -645,7 +647,7 @@ func graftNodeManagedSections(
 // transition (#6032) passes false so the in-place push strips the VIP.
 func graftNodeManagedSectionsFor(
 	desired, running talosconfig.Provider,
-	preserveHCloudVIP bool,
+	preserveHCloudVIP, keepNewMirrorHosts bool,
 ) (talosconfig.Provider, error) {
 	runningRaw := running.RawV1Alpha1()
 	if runningRaw == nil || runningRaw.MachineConfig == nil {
@@ -667,6 +669,7 @@ func graftNodeManagedSectionsFor(
 			runningRaw.MachineConfig,
 			preserveHCloudVIP,
 			!multiDocAnnotations,
+			keepNewMirrorHosts,
 		)
 	})
 	if err != nil {
@@ -689,9 +692,9 @@ func graftNodeManagedSectionsFor(
 //nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
 func graftMachineSections(
 	desired, running *v1alpha1.MachineConfig,
-	preserveHCloudVIP, legacyAnnotations bool,
+	preserveHCloudVIP, legacyAnnotations, keepNewMirrorHosts bool,
 ) error {
-	graftMachineRegistries(&desired.MachineRegistries, &running.MachineRegistries)
+	graftMachineRegistries(&desired.MachineRegistries, &running.MachineRegistries, keepNewMirrorHosts)
 	// Cert SANs: preserve create-time SANs only when the desired config has no
 	// authoritative refreshed set (for example after a topology change).
 	if len(desired.MachineCertSANs) == 0 {
@@ -718,10 +721,10 @@ func graftMachineSections(
 // follows the desired config. Copying it instead would keep a sign-in on the nodes for
 // good after its patch was removed, and hide it from the plan (#9249). For a mirrored
 // host, a sign-in in the patch files wins over the one on the node.
-// Mirrors from the patch files are kept for hosts that are new to the node.
-// Existing mirrors may have been injected at creation, so keep them until their
-// ownership can be distinguished.
-func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig) {
+// Hetzner keeps mirrors from the patch files for hosts that are new to the node.
+// Docker uses the running mirrors until recreation. Existing mirrors may have
+// been injected at creation, so keep them until their ownership is known.
+func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig, keepNewMirrorHosts bool) {
 	for host := range running.RegistryMirrors {
 		injected := running.RegistryConfig[host]
 		if injected == nil {
@@ -743,7 +746,7 @@ func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig) {
 		desired.RegistryConfig[host] = &entry
 	}
 
-	if desired.RegistryMirrors == nil {
+	if !keepNewMirrorHosts || desired.RegistryMirrors == nil {
 		desired.RegistryMirrors = running.RegistryMirrors
 
 		return
