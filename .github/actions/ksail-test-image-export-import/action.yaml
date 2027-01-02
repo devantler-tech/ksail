@@ -19,6 +19,14 @@ description: |
   Does NOT create or delete the cluster — the orchestrator handles that.
 
 inputs:
+  offline-docker-hub-container:
+    description: Empty upstream registry to stop during the dedicated export/import trial
+    required: false
+    default: ""
+  offline-docker-hub-upstream:
+    description: Local Docker Hub upstream URL for that registry
+    required: false
+    default: ""
   split-image-cluster-name:
     description: |
       Name of the two-node Kind cluster for the split-image export check.
@@ -43,6 +51,21 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Prove the Docker Hub fixture upstream is unavailable and the warm mirror responds
+      id: offline-docker-hub
+      if: inputs.offline-docker-hub-container != ''
+      shell: bash
+      env:
+        OFFLINE_UPSTREAM: ${{ inputs.offline-docker-hub-upstream }}
+        OFFLINE_CONTAINER: ${{ inputs.offline-docker-hub-container }}
+        WORKLOAD_IMAGE: ${{ inputs.test-workload-image }}
+      run: |
+        case "$WORKLOAD_IMAGE" in
+          traefik/whoami:v1.10|docker.io/traefik/whoami:v1.10) ;;
+          *) echo 'The offline trial requires the warmed whoami image.' >&2; exit 1 ;;
+        esac
+        bash "$GITHUB_ACTION_PATH/offline-docker-hub.sh" deny "$OFFLINE_UPSTREAM" "$OFFLINE_CONTAINER"
+
     - name: 🧪 Deploy export/import test workload
       id: deploy
       shell: bash
@@ -180,3 +203,11 @@ runs:
       shell: bash
       run: |
         rm -f /tmp/test-images.tar /tmp/test-images-before-import.tar /tmp/test-image-names-before-import.txt /tmp/test-images-after-import.tar
+
+    - name: Restore the Docker Hub fixture upstream
+      if: always() && steps.offline-docker-hub.outcome != 'skipped' && steps.offline-docker-hub.outcome != ''
+      shell: bash
+      env:
+        OFFLINE_UPSTREAM: ${{ inputs.offline-docker-hub-upstream }}
+        OFFLINE_CONTAINER: ${{ inputs.offline-docker-hub-container }}
+      run: bash "$GITHUB_ACTION_PATH/offline-docker-hub.sh" restore "$OFFLINE_UPSTREAM" "$OFFLINE_CONTAINER"

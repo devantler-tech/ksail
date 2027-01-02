@@ -73,6 +73,18 @@ func RunningImageMatchesTargetForTest(
 // EtcdMembershipClientForTest exposes the membership transport boundary.
 type EtcdMembershipClientForTest = etcdMembershipClient
 
+// DockerEtcdClientForTest exposes observation and removal for Docker recovery tests.
+type DockerEtcdClientForTest = dockerEtcdClient
+
+// WithDockerEtcdClientFactoryForTest injects the authenticated Docker etcd transport.
+func (p *Provisioner) WithDockerEtcdClientFactoryForTest(
+	factory func(context.Context, string) (DockerEtcdClientForTest, error),
+) *Provisioner {
+	p.dockerEtcdClientFactory = factory
+
+	return p
+}
+
 // WithEtcdClientFactoryForTest injects an offline membership RPC client.
 func (p *Provisioner) WithEtcdClientFactoryForTest(
 	factory func(context.Context, string) (EtcdMembershipClientForTest, error),

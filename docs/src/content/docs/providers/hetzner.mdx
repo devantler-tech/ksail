@@ -570,6 +570,12 @@ ksail cluster update
 
 Applies in-place changes to components (CNI, GitOps engine, cert-manager, etc.). Node scaling changes for Talos are applied in-place. A Talos or Kubernetes version bump rolls the static nodes in place and **recycles autoscaler nodes** so they follow the new baseline (see [Autoscaler Node Upgrades](#autoscaler-node-upgrades)). Changes to `hetzner.location` or `hetzner.networkCidr` require cluster recreation. A new `hetzner.controlPlaneServerType` replaces the control planes one at a time when there are at least three; with fewer, it requires recreation. See the [Update Behavior table](/support-matrix/#update-behavior) for details.
 
+:::caution[Floating IP and Kubernetes API access]
+On Talos clusters with `floatingIPEnabled: true`, an update that restarts the Kubernetes API server on the node holding the floating IP can temporarily interrupt access through that address, even with multiple control-plane nodes. Run updates that restart the API when a short interruption is acceptable.
+
+In [one scale-down trial on a development branch](https://github.com/devantler-tech/ksail/pull/8441#issuecomment-8092352942), the Kubernetes API stopped responding on the floating address for about 48 seconds and then recovered.
+:::
+
 #### Server addresses in progress output
 
 Progress output does not print server addresses, because that output is routinely captured in public CI logs. For a Talos cluster a node is reported by its server name instead, and an address KSail has no name for — the cluster endpoint, for example — is shown as `<address hidden>`. K3s and kubeadm clusters on Hetzner report their endpoint the same way. Loopback and private-network addresses that belong to no named server are printed as they are.

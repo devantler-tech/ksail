@@ -86,7 +86,8 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 	want := expandDockerMatrix(t, baseline)
 	got := expandDockerMatrix(t, job.Strategy.Matrix)
 	require.Len(t, want, 30, "the frozen baseline contains all thirty scenarios")
-	want = append(talosTrialHosts(t, want), nestedKindRoutingScenario())
+	want = talosTrialHosts(t, want)
+	want = append(want, nestedKindRoutingScenario(), mirrorOutageScenario())
 	require.Len(t, got, len(want))
 
 	run := findHarnessStep(t, job.Steps, "🧪 Run KSail System Test")
@@ -104,7 +105,7 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 		t,
 		want,
 		got,
-		"every option, upgrade, migration and nested trial must survive",
+		"every option, upgrade, migration and dedicated trial must survive",
 	)
 	require.Equal(t, "Talos", got[0]["distribution"], "start the measured critical path first")
 	assert.Equal(t, "--name system-test-cluster --workers 1", got[0]["args"])
@@ -181,6 +182,13 @@ func nestedKindRoutingScenario() map[string]string {
 		"test-kubernetes-provider": "true", "kubernetes-provider-distributions": "Vanilla",
 		// The only two-node host also checks exporting images held on different nodes (#8251).
 		"split-image-cluster-name": "nested-kind-routing",
+	}
+}
+
+func mirrorOutageScenario() map[string]string {
+	return map[string]string{
+		"distribution": "Vanilla", "provider": "Docker", "init": "true",
+		"args": "--name warm-mirror-export", "docker-hub-offline": "true",
 	}
 }
 
