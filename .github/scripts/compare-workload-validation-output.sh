@@ -42,9 +42,9 @@ unset HELM_CACHE_HOME HELM_CONFIG_HOME HELM_DATA_HOME HELM_REPOSITORY_CACHE \
 run_validation() {
 	local label="$1" binary="$2" run="$scratch/run" status=0
 
-	# Both runs start with fresh state at the same paths, including paths in diagnostics.
-	mkdir -p -- "$run"/{cache,config,data,state,runtime,tmp}
-	printf '%s\n' 'apiVersion: v1' 'kind: Config' 'clusters: []' 'contexts: []' 'users: []' >"$run/kubeconfig"
+	# Every run starts with fresh state at the same paths, including paths in diagnostics.
+	mkdir -- "$run" "$run"/{cache,config,data,state,runtime,tmp} || return 1
+	printf '%s\n' 'apiVersion: v1' 'kind: Config' 'clusters: []' 'contexts: []' 'users: []' >"$run/kubeconfig" || return 1
 
 	(
 		cd -- "$platform" &&
@@ -70,6 +70,28 @@ run_validation() {
 	rm -r -- "$run"
 }
 
+report_comparison() {
+	local comparison="$1" left="$2" right="$3" result=0
+	cmp -s -- "$left" "$right" || result=$?
+	case "$result" in
+	0) printf '%s match.\n' "$comparison" ;;
+	1) printf '%s differ.\n' "$comparison" ;;
+	*) printf '%s could not be compared.\n' "$comparison" ;;
+	esac
+}
+
+report_line_multisets() {
+	local stream="$1" baseline_lines="$scratch/baseline.lines" candidate_lines="$scratch/candidate.lines"
+
+	# Preserve duplicate lines and keep both sorted copies and sort spills inside scratch.
+	if sort -T "$scratch" -- "$scratch/baseline.$stream" >"$baseline_lines" 2>/dev/null &&
+		sort -T "$scratch" -- "$scratch/candidate.$stream" >"$candidate_lines" 2>/dev/null; then
+		report_comparison "Baseline and candidate $stream line multisets" "$baseline_lines" "$candidate_lines"
+	else
+		printf 'Baseline and candidate %s line multisets could not be compared.\n' "$stream"
+	fi
+}
+
 run_validation baseline "$baseline"
 run_validation candidate "$candidate"
 
@@ -80,6 +102,24 @@ for stream in stdout stderr; do
 		status=1
 	fi
 done
+
+if ((status != 0)); then
+	for stream in stdout stderr; do
+		report_line_multisets "$stream"
+	done
+
+	printf 'Replaying baseline workload validation with cold caches.\n'
+	if run_validation baseline-replay "$baseline"; then
+		for stream in stdout stderr; do
+			report_comparison "Original and replay baseline $stream" \
+				"$scratch/baseline.$stream" "$scratch/baseline-replay.$stream"
+		done
+	else
+		for stream in stdout stderr; do
+			printf 'Original and replay baseline %s could not be compared.\n' "$stream"
+		done
+	fi
+fi
 
 awk '
 	FNR != 1 || NF != 2 || $1 !~ /^[1-9][0-9]*$/ || length($1) > 10 ||
