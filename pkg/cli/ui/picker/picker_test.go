@@ -3,7 +3,7 @@ package picker_test
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/picker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,32 +19,32 @@ func TestModel_Update_CursorMovement(t *testing.T) {
 	assert.Equal(t, 0, model.Cursor())
 
 	// Move down
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	updated, _ := model.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	model = assertModel(t, updated)
 	assert.Equal(t, 1, model.Cursor())
 
 	// Move down again
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	updated, _ = model.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	model = assertModel(t, updated)
 	assert.Equal(t, 2, model.Cursor())
 
 	// Move down at bottom — stays at 2
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	updated, _ = model.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	model = assertModel(t, updated)
 	assert.Equal(t, 2, model.Cursor())
 
 	// Move up
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	updated, _ = model.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
 	model = assertModel(t, updated)
 	assert.Equal(t, 1, model.Cursor())
 
 	// Move up to top
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	updated, _ = model.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
 	model = assertModel(t, updated)
 	assert.Equal(t, 0, model.Cursor())
 
 	// Move up at top — stays at 0
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	updated, _ = model.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
 	model = assertModel(t, updated)
 	assert.Equal(t, 0, model.Cursor())
 }
@@ -56,11 +56,11 @@ func TestModel_Update_Selection(t *testing.T) {
 	model := picker.NewModel("Pick one:", items)
 
 	// Move to "beta"
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	updated, _ := model.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	model = assertModel(t, updated)
 
 	// Press enter
-	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	model = assertModel(t, updated)
 	assert.Equal(t, "beta", model.Selected())
 	assert.False(t, model.Cancelled())
@@ -72,7 +72,7 @@ func TestModel_Update_CancelEsc(t *testing.T) {
 
 	mdl := picker.NewModel("Pick:", []string{"a", "b"})
 
-	updated, cmd := mdl.Update(tea.KeyMsg{Type: tea.KeyEscape})
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	mdl = assertModel(t, updated)
 	assert.True(t, mdl.Cancelled())
 	assert.Empty(t, mdl.Selected())
@@ -84,7 +84,7 @@ func TestModel_Update_CancelQ(t *testing.T) {
 
 	mdl := picker.NewModel("Pick:", []string{"a", "b"})
 
-	updated, cmd := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 	mdl = assertModel(t, updated)
 	assert.True(t, mdl.Cancelled())
 	assert.NotNil(t, cmd)
@@ -104,11 +104,31 @@ func TestModel_Update_NonKeyMsg(t *testing.T) {
 	assert.Nil(t, cmd)
 }
 
+func TestModel_Update_IgnoresKeyReleasesAndPasteOutsideFilter(t *testing.T) {
+	t.Parallel()
+
+	mdl := picker.NewModel("Pick:", []string{"alpha", "beta"})
+
+	for _, msg := range []tea.Msg{
+		tea.KeyReleaseMsg{Code: 'j', Text: "j"},
+		tea.KeyReleaseMsg{Code: 'q', Text: "q"},
+		tea.PasteMsg{Content: "/"},
+	} {
+		updated, cmd := mdl.Update(msg)
+		mdl = assertModel(t, updated)
+		assert.Nil(t, cmd)
+	}
+
+	assert.Zero(t, mdl.Cursor())
+	assert.False(t, mdl.Cancelled())
+	assert.False(t, mdl.FilterActive())
+}
+
 func TestModel_View(t *testing.T) {
 	t.Parallel()
 
 	mdl := picker.NewModel("Select cluster:", []string{"dev", "staging"})
-	view := mdl.View()
+	view := mdl.View().Content
 
 	assert.Contains(t, view, "Select cluster:")
 	assert.Contains(t, view, "dev")
@@ -130,7 +150,7 @@ func TestModel_SelectFirstItem(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"only"})
 
 	// Select immediately without moving
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mdl = assertModel(t, updated)
 	assert.Equal(t, "only", mdl.Selected())
 }
@@ -141,7 +161,7 @@ func TestModel_EnterWithEmptyItems(t *testing.T) {
 	mdl := picker.NewModel("Pick:", nil)
 
 	// Pressing enter on an empty model should not panic
-	updated, cmd := mdl.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mdl = assertModel(t, updated)
 	assert.Empty(t, mdl.Selected())
 	assert.Nil(t, cmd)
@@ -163,13 +183,13 @@ func TestModel_FilterMode_EnterAndExit(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"alpha", "beta", "gamma"})
 
 	// Press "/" to enter filter mode
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	mdl = assertModel(t, updated)
 	assert.True(t, mdl.FilterActive())
 	assert.Empty(t, mdl.Filter())
 
 	// Press Esc to exit filter mode
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyEscape})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	mdl = assertModel(t, updated)
 	assert.False(t, mdl.FilterActive())
 	assert.Empty(t, mdl.Filter())
@@ -181,21 +201,46 @@ func TestModel_FilterMode_TypeToFilter(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"alpha", "beta", "gamma"})
 
 	// Enter filter mode
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	mdl = assertModel(t, updated)
 
 	// Type "al" to filter
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
 	mdl = assertModel(t, updated)
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 'l', Text: "l"})
 	mdl = assertModel(t, updated)
 	assert.Equal(t, "al", mdl.Filter())
 
-	view := mdl.View()
+	view := mdl.View().Content
 	assert.Contains(t, view, "Filter: al_")
 	assert.Contains(t, view, "alpha")
 	assert.NotContains(t, view, "  beta")
 	assert.NotContains(t, view, "  gamma")
+}
+
+func TestModel_FilterMode_UsesKeyTextAndPaste(t *testing.T) {
+	t.Parallel()
+
+	mdl := picker.NewModel("Pick:", []string{"beta alpha", "beta β"})
+
+	for _, msg := range []tea.Msg{
+		tea.KeyPressMsg{Code: '/', Text: "/"},
+		tea.PasteMsg{Content: "Beta"},
+		tea.KeyPressMsg{Code: tea.KeySpace, Text: " "},
+		tea.KeyPressMsg{Code: 'β', Text: "β"},
+		tea.KeyReleaseMsg{Code: 'β', Text: "β"},
+	} {
+		updated, cmd := mdl.Update(msg)
+		mdl = assertModel(t, updated)
+		assert.Nil(t, cmd)
+	}
+
+	assert.Equal(t, "Beta β", mdl.Filter())
+
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	mdl = assertModel(t, updated)
+	assert.Equal(t, "beta β", mdl.Selected())
+	assert.NotNil(t, cmd)
 }
 
 func TestModel_FilterMode_BackspaceRemovesChar(t *testing.T) {
@@ -204,16 +249,16 @@ func TestModel_FilterMode_BackspaceRemovesChar(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"alpha", "beta"})
 
 	// Enter filter mode and type "al"
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	mdl = assertModel(t, updated)
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
 	mdl = assertModel(t, updated)
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 'l', Text: "l"})
 	mdl = assertModel(t, updated)
 	assert.Equal(t, "al", mdl.Filter())
 
 	// Backspace removes last char
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	mdl = assertModel(t, updated)
 	assert.Equal(t, "a", mdl.Filter())
 }
@@ -224,17 +269,17 @@ func TestModel_FilterMode_SelectFilteredItem(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"alpha", "beta", "gamma"})
 
 	// Enter filter mode and type "bet"
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	mdl = assertModel(t, updated)
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
 	mdl = assertModel(t, updated)
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
 	mdl = assertModel(t, updated)
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
 	mdl = assertModel(t, updated)
 
 	// Only "beta" should match; enter selects it
-	updated, cmd := mdl.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mdl = assertModel(t, updated)
 	assert.Equal(t, "beta", mdl.Selected())
 	assert.NotNil(t, cmd)
@@ -246,16 +291,16 @@ func TestModel_FilterMode_NoMatches(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"alpha", "beta"})
 
 	// Enter filter mode and type "zzz" (no matches)
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	mdl = assertModel(t, updated)
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
 	mdl = assertModel(t, updated)
 
-	view := mdl.View()
+	view := mdl.View().Content
 	assert.Contains(t, view, "(no matches)")
 
 	// Enter on empty filtered list does nothing
-	updated, cmd := mdl.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mdl = assertModel(t, updated)
 	assert.Empty(t, mdl.Selected())
 	assert.Nil(t, cmd)
@@ -267,11 +312,11 @@ func TestModel_FilterMode_CancelWithCtrlC(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"alpha", "beta"})
 
 	// Enter filter mode
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	mdl = assertModel(t, updated)
 
 	// Ctrl+C cancels even in filter mode
-	updated, cmd := mdl.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	mdl = assertModel(t, updated)
 	assert.True(t, mdl.Cancelled())
 	assert.NotNil(t, cmd)
@@ -283,12 +328,12 @@ func TestModel_FilterMode_ViewShowsHint(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"a", "b"})
 
 	// Normal mode shows filter hint
-	view := mdl.View()
+	view := mdl.View().Content
 	assert.Contains(t, view, "/ filter")
 
 	// Filter mode shows different hint
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	mdl = assertModel(t, updated)
-	filterView := mdl.View()
+	filterView := mdl.View().Content
 	assert.Contains(t, filterView, "esc clear filter")
 }

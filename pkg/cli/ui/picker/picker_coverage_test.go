@@ -3,7 +3,7 @@ package picker_test
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/picker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,7 +14,7 @@ func TestModel_Update_CtrlC(t *testing.T) {
 
 	mdl := picker.NewModel("Pick:", []string{"a", "b", "c"})
 
-	updated, cmd := mdl.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	mdl = assertModel(t, updated)
 	assert.True(t, mdl.Cancelled())
 	assert.Empty(t, mdl.Selected())
@@ -37,12 +37,12 @@ func TestModel_Update_ArrowKeys(t *testing.T) {
 	mdl := picker.NewModel("Pick:", items)
 
 	// Move down with arrow key
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyDown})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	mdl = assertModel(t, updated)
 	assert.Equal(t, 1, mdl.Cursor())
 
 	// Move up with arrow key
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyUp})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	mdl = assertModel(t, updated)
 	assert.Equal(t, 0, mdl.Cursor())
 }
@@ -63,7 +63,7 @@ func TestModel_Cancelled_AfterSelection(t *testing.T) {
 	mdl := picker.NewModel("Pick:", []string{"item1", "item2"})
 
 	// Select first item
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mdl = assertModel(t, updated)
 
 	assert.Equal(t, "item1", mdl.Selected())
@@ -76,10 +76,10 @@ func TestModel_View_WithCursorOnSecondItem(t *testing.T) {
 	mdl := picker.NewModel("Choose:", []string{"option-a", "option-b"})
 
 	// Move cursor to second item
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	mdl = assertModel(t, updated)
 
-	view := mdl.View()
+	view := mdl.View().Content
 	assert.Contains(t, view, "Choose:")
 	assert.Contains(t, view, "option-a")
 	assert.Contains(t, view, "option-b")
@@ -93,13 +93,13 @@ func TestModel_Update_SelectLastItem(t *testing.T) {
 	mdl := picker.NewModel("Pick:", items)
 
 	// Move to last item
-	updated, _ := mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	updated, _ := mdl.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	mdl = assertModel(t, updated)
-	updated, _ = mdl.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	updated, _ = mdl.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	mdl = assertModel(t, updated)
 
 	// Select it
-	updated, cmd := mdl.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := mdl.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mdl = assertModel(t, updated)
 	assert.Equal(t, "third", mdl.Selected())
 	assert.NotNil(t, cmd)
@@ -118,7 +118,7 @@ func TestModel_View_EmptyItems(t *testing.T) {
 
 	mdl := picker.NewModel("Empty picker:", nil)
 
-	view := mdl.View()
+	view := mdl.View().Content
 	assert.Contains(t, view, "Empty picker:")
 	assert.Contains(t, view, "esc/q cancel")
 }

@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui"
 )
 
@@ -89,22 +89,25 @@ func (m Model) Init() tea.Cmd {
 
 // Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	keyMsg, ok := msg.(tea.KeyMsg)
-	if !ok {
-		return m, nil
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		visible := m.visibleItems()
+		if m.filterActive {
+			return m.updateFilterMode(msg, visible)
+		}
+
+		return m.updateNormalMode(msg, visible)
+	case tea.PasteMsg:
+		if m.filterActive {
+			return m.appendFilterText(msg.Content), nil
+		}
 	}
 
-	visible := m.visibleItems()
-
-	if m.filterActive {
-		return m.updateFilterMode(keyMsg, visible)
-	}
-
-	return m.updateNormalMode(keyMsg, visible)
+	return m, nil
 }
 
 // View implements tea.Model.
-func (m Model) View() string {
+func (m Model) View() tea.View {
 	var content strings.Builder
 
 	content.WriteString(titleStyle.Render(m.title))
@@ -143,7 +146,7 @@ func (m Model) View() string {
 		)
 	}
 
-	return content.String()
+	return tea.NewView(content.String())
 }
 
 // visibleItems returns the items currently shown (filtered or all).
@@ -156,7 +159,7 @@ func (m Model) visibleItems() []string {
 }
 
 func (m Model) updateFilterMode(
-	keyMsg tea.KeyMsg,
+	keyMsg tea.KeyPressMsg,
 	visible []string,
 ) (tea.Model, tea.Cmd) {
 	switch keyMsg.String() {
@@ -173,12 +176,12 @@ func (m Model) updateFilterMode(
 	case "ctrl+c":
 		return m.cancel(), tea.Quit
 	default:
-		return m.appendFilterRunes(keyMsg.Runes), nil
+		return m.appendFilterText(keyMsg.Text), nil
 	}
 }
 
 func (m Model) updateNormalMode(
-	keyMsg tea.KeyMsg,
+	keyMsg tea.KeyPressMsg,
 	visible []string,
 ) (tea.Model, tea.Cmd) {
 	// Normal (non-filter) mode — vi-style and arrow-key navigation.
@@ -233,12 +236,12 @@ func (m Model) deleteFilterRune() Model {
 	return m
 }
 
-func (m Model) appendFilterRunes(runes []rune) Model {
-	if len(runes) == 0 {
+func (m Model) appendFilterText(text string) Model {
+	if text == "" {
 		return m
 	}
 
-	m.filter += string(runes)
+	m.filter += text
 	m.filteredItems = applyFilter(m.items, m.filter)
 	m.cursor = 0
 
