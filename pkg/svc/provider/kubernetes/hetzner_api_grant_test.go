@@ -347,6 +347,7 @@ func TestOverlappingNestedAPICreateKeepsTheSuccessfulGrant(t *testing.T) {
 		return grant.CleanupOnFailure(firstCtx, failure)
 	})
 	require.Equal(t, failure, err)
+
 	cleaned := cloud.snapshot()
 	require.Len(t, cleaned.rules, 2)
 	assert.Equal(t, "6443", cleaned.rules[0]["port"])
