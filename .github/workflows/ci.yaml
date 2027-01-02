@@ -244,6 +244,7 @@ jobs:
               - '.goreleaser.desktop.yaml'
               - '.github/workflows/cd.yaml'
               - '.github/scripts/publish-operator-chart.sh'
+              - '.github/scripts/verify-release-images.sh'
               - '.github/actions/setup-desktop-build/**'
               - '.github/actions/free-disk-space/**'
               - '.github/scripts/free-disk-space-early.sh'

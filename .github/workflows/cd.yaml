@@ -327,6 +327,12 @@ jobs:
         if: always() && needs.validate-release-ref.outputs.release-mode == 'build'
         run: df -h / || true
 
+      - name: 🔎 Verify published image signatures
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        timeout-minutes: 5
+        shell: bash
+        run: bash .github/scripts/verify-release-images.sh
+
       - name: 🔎 Verify CLI archive Go notices
         id: verify_cli_notices
         if: needs.validate-release-ref.outputs.release-mode == 'build'
