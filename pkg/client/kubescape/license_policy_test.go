@@ -177,6 +177,7 @@ func newLicenseNoticeAudit(t *testing.T, root, goRoot, goVersion string) *licens
 	}
 
 	audit.preserveCandidate = noticeCandidateRequested(audit.update)
+
 	audit.materialPolicy, err = gonotices.LoadMaterialPolicy(root)
 	if err != nil {
 		t.Fatal("recipient material decisions are malformed or missing")

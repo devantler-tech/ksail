@@ -168,7 +168,11 @@ func TestReleaseGraphNoticeCandidateIsReadOnlyAndHeadBound(t *testing.T) {
 	assert.Contains(t, checkout.With["ref"], "github.event.pull_request.head.sha")
 
 	audit := findHarnessStep(t, job.Steps, "🔐 Audit Shipped Dependency Graphs")
-	assert.Equal(t, "${{ steps.notice-candidate.outputs.enabled }}", audit.Env["KSAIL_PRESERVE_NOTICE_CANDIDATE"])
+	assert.Equal(
+		t,
+		"${{ steps.notice-candidate.outputs.enabled }}",
+		audit.Env["KSAIL_PRESERVE_NOTICE_CANDIDATE"],
+	)
 	assert.NotContains(t, audit.Env, "KSAIL_UPDATE_GO_NOTICES")
 	assert.False(t, audit.ContinueOnError)
 
@@ -176,9 +180,15 @@ func TestReleaseGraphNoticeCandidateIsReadOnlyAndHeadBound(t *testing.T) {
 	wantUploadCondition := "${{ always() && steps.audit.outcome == 'failure' && " +
 		"steps.notice-candidate.outputs.enabled == '1' }}"
 	wantArtifactName := "go-notices-candidate-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}"
+
 	assert.Equal(t, wantUploadCondition, upload.If)
 	assert.Equal(t, wantArtifactName, upload.With["name"])
-	assert.Equal(t, true, upload.With["include-hidden-files"], "the notice receipt is under .github")
+	assert.Equal(
+		t,
+		true,
+		upload.With["include-hidden-files"],
+		"the notice receipt is under .github",
+	)
 	assert.Equal(t, []string{
 		"${{ runner.temp }}/ksail-go-licenses/notice-candidate/.github/go-notice-receipts.json",
 		"${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/THIRD_PARTY_NOTICES.txt",
@@ -195,6 +205,7 @@ func TestReleaseGraphNoticeCandidateSelectsExactTrustedAuthors(t *testing.T) {
 		"github.event.pull_request.head.repo.full_name == github.repository"
 	assert.Equal(t, wantSelectionCondition, selection.If)
 	assert.Equal(t, "${{ github.event.pull_request.user.login }}", selection.Env["PR_AUTHOR"])
+
 	const expectedScript = `case "$PR_AUTHOR" in
   devantler|'botantler-1[bot]'|'botantler-2[bot]')
     printf 'enabled=1\n' >> "$GITHUB_OUTPUT"
@@ -216,6 +227,7 @@ esac`
 		command.Env = []string{"GITHUB_OUTPUT=" + output, "PR_AUTHOR=" + actor}
 		result, err := command.CombinedOutput()
 		require.NoErrorf(t, err, "selection for %q: %s", actor, result)
+
 		actual, err := directory.ReadFile("output")
 		if !enabled {
 			require.ErrorIsf(t, err, os.ErrNotExist, "unexpected candidate output for %q", actor)
