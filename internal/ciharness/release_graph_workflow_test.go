@@ -196,6 +196,46 @@ func TestReleaseGraphNoticeCandidateIsReadOnlyAndHeadBound(t *testing.T) {
 	}, strings.Split(strings.TrimSpace(stringValue(upload.With["path"])), "\n"))
 }
 
+func TestReleaseGraphNoticeChangeCanBeAppliedFromTheLog(t *testing.T) {
+	t.Parallel()
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	steps := workflow.Jobs["release-graph-audit"].Steps
+	printed := findHarnessStep(t, steps, "🧾 Print the notice change for the log")
+	assert.Equal(t, findHarnessStep(t, steps, "📤 Preserve candidate Go notices").If, printed.If)
+
+	const (
+		before = `set -euo pipefail
+mkdir -p source/notices/go/cli source/.github candidate/notices/go/cli candidate/.github
+echo old | tee source/notices/go/cli/manifest.json source/.github/go-notice-receipts.json >/dev/null
+echo new | tee candidate/notices/go/cli/manifest.json candidate/.github/go-notice-receipts.json >/dev/null
+echo text >candidate/notices/go/cli/THIRD_PARTY_NOTICES.txt
+CANDIDATE="$PWD/candidate"
+export CANDIDATE
+cd source
+git init -q .
+git add .
+git -c user.name=test -c user.email=test@example.invalid commit -qm before
+(
+`
+		after = `
+) >../log
+git reset -q --hard
+sed -n '/^GO-NOTICES-PATCH-BEGIN$/,/^GO-NOTICES-PATCH-END$/p' ../log | grep -v GO-NOTICES-PATCH |
+  base64 -d | gzip -d | git apply --index
+diff -r "$CANDIDATE/notices" notices
+diff -r "$CANDIDATE/.github" .github
+`
+	)
+
+	command := exec.CommandContext(t.Context(), "bash")
+	command.Dir = t.TempDir()
+	command.Stdin = strings.NewReader(before + printed.Run + after)
+	command.Env = append(os.Environ(),
+		"HEAD_SHA=0123456789", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	output, err := command.CombinedOutput()
+	require.NoErrorf(t, err, "apply the printed change: %s", output)
+}
+
 func TestReleaseGraphNoticeCandidateSelectsExactTrustedAuthors(t *testing.T) {
 	t.Parallel()
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")

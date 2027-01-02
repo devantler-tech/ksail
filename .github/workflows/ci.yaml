@@ -3430,6 +3430,29 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # A scheduled agent can read a job's log but can't download its artifacts.
+      - name: 🧾 Print the notice change for the log
+        if: ${{ always() && steps.audit.outcome == 'failure' && steps.notice-candidate.outputs.enabled == '1' }}
+        shell: bash
+        env:
+          CANDIDATE: ${{ runner.temp }}/ksail-go-licenses/notice-candidate
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ -d "$CANDIDATE" ]] || { echo "There is no notice candidate."; exit 0; }
+          cp -R "$CANDIDATE/." .
+          git add --all -- notices/go .github/go-notice-receipts.json
+          patch="$(mktemp)"
+          git diff --cached --binary --no-renames HEAD -- notices/go .github/go-notice-receipts.json | gzip -9 >"$patch"
+          if (($(wc -c <"$patch") > 1048576)); then
+            echo "::warning::The notice change is too large for the log. Use the artifact."
+            exit 0
+          fi
+          echo "To apply it on ${HEAD_SHA}: base64 -d | gzip -d | git apply --index"
+          echo "GO-NOTICES-PATCH-BEGIN"
+          base64 <"$patch"
+          echo "GO-NOTICES-PATCH-END"
+
   local-recovery-trial:
     name: 🧪 Local Connection Recovery Acceptance
     if: github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial
