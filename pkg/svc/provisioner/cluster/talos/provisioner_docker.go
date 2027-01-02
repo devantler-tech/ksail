@@ -747,23 +747,26 @@ func (p *Provisioner) getMappedPortEndpoint(
 		return "", fmt.Errorf("%w for cluster %s", ErrNoControlPlane, clusterName)
 	}
 
-	inspect, err := p.dockerClient.ContainerInspect(ctx, containers[0].ID)
-	if err != nil {
-		return "", fmt.Errorf("failed to inspect container: %w", err)
-	}
-
 	portKey := nat.Port(fmt.Sprintf("%d/tcp", containerPort))
 
-	if inspect.NetworkSettings == nil {
-		return "", fmt.Errorf("%w: missing container network settings", ErrNoPortMapping)
+	// One control plane publishes the ports. It is not always the first by name: a
+	// replacement for a lost one has another name (ksail#9774).
+	for _, node := range containers {
+		inspect, err := p.dockerClient.ContainerInspect(ctx, node.ID)
+		if err != nil {
+			return "", fmt.Errorf("failed to inspect container: %w", err)
+		}
+
+		if inspect.NetworkSettings == nil {
+			continue
+		}
+
+		if bindings := inspect.NetworkSettings.Ports[portKey]; len(bindings) > 0 {
+			return mappedPortEndpoint(bindings, bindingAddress)
+		}
 	}
 
-	bindings, ok := inspect.NetworkSettings.Ports[portKey]
-	if !ok || len(bindings) == 0 {
-		return "", fmt.Errorf("%w for port %d", ErrNoPortMapping, containerPort)
-	}
-
-	return mappedPortEndpoint(bindings, bindingAddress)
+	return "", fmt.Errorf("%w for port %d", ErrNoPortMapping, containerPort)
 }
 
 // mappedPortEndpoint preserves ordinary Docker's host access when no address is

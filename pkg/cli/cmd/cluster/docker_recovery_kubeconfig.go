@@ -23,6 +23,8 @@ var errDockerRecoveryUnavailable = errors.New(
 
 type dockerRecoveryEndpointReader interface {
 	DockerRecoveryEndpoints(ctx context.Context, clusterName string) ([]string, error)
+	// KeepDockerAPIServer names the address that a replacement control plane takes over.
+	KeepDockerAPIServer(server string)
 }
 
 func (o *updateOrchestrator) dockerRecoveryRequired() bool {
@@ -57,6 +59,8 @@ func useDockerRecoveryEndpoint(
 	if entry.path == "" {
 		return errDockerRecoveryUnavailable
 	}
+
+	reader.KeepDockerAPIServer(entry.server)
 
 	config, err := dockerRecoveryRESTConfig(entry.path, kubeContextFor(cfg, clusterName))
 	if err != nil {

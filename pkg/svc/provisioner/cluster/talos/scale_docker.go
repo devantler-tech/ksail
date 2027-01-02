@@ -95,8 +95,9 @@ func (r nodeRemovalResult) logLine(role string) string {
 
 // nodeSpec holds the pre-calculated name and IP for a node to be created.
 type nodeSpec struct {
-	name string
-	ip   netip.Addr
+	name  string
+	ip    netip.Addr
+	ports publishedPorts
 }
 
 // addDockerNodes creates new Talos Docker containers for the given role.
@@ -149,6 +150,11 @@ func (p *Provisioner) addDockerNodes(
 
 	if role == RoleControlPlane {
 		err = p.reconcileDockerEtcdSlots(ctx, clusterName, existing, specs)
+		if err != nil {
+			return err
+		}
+
+		specs[0].ports, err = p.replacementPorts(ctx, clusterName, existing)
 		if err != nil {
 			return err
 		}
@@ -265,7 +271,7 @@ func (p *Provisioner) createNodesInParallel(
 
 	for idx, spec := range specs {
 		group.Go(func() error {
-			createErr := p.createTalosContainer(ctx, clusterName, spec.name, role, spec.ip, config)
+			createErr := p.createTalosContainer(ctx, clusterName, role, spec, config)
 			results[idx] = nodeCreationResult{name: spec.name, ip: spec.ip, err: createErr}
 
 			return nil // errors collected in results; don't cancel sibling goroutines
@@ -425,8 +431,8 @@ func (p *Provisioner) collectResults(
 // volumes, seccomp:unconfined, and a static IP on the cluster network.
 func (p *Provisioner) createTalosContainer(
 	ctx context.Context,
-	clusterName, nodeName, role string,
-	nodeIP netip.Addr,
+	clusterName, role string,
+	spec nodeSpec,
 	config talosconfig.Provider,
 ) error {
 	cfgStr, err := config.EncodeString()
@@ -440,9 +446,10 @@ func (p *Provisioner) createTalosContainer(
 	}
 
 	containerConfig := &container.Config{
-		Hostname: nodeName,
-		Image:    p.options.TalosImage,
-		Env:      env,
+		Hostname:     spec.name,
+		Image:        p.options.TalosImage,
+		Env:          env,
+		ExposedPorts: spec.ports.exposed,
 		Labels: map[string]string{
 			LabelTalosOwned:       labelValueTrue,
 			LabelTalosClusterName: clusterName,
@@ -451,20 +458,20 @@ func (p *Provisioner) createTalosContainer(
 	}
 
 	hostConfig := buildTalosHostConfig(p.options.TalosImage)
-
+	hostConfig.PortBindings = spec.ports.bindings
 	networkConfig := &network.NetworkingConfig{
 		EndpointsConfig: map[string]*network.EndpointSettings{
 			clusterName: {
 				NetworkID: clusterName,
 				IPAMConfig: &network.EndpointIPAMConfig{
-					IPv4Address: nodeIP.String(),
+					IPv4Address: spec.ip.String(),
 				},
 			},
 		},
 	}
 
 	resp, err := p.dockerClient.ContainerCreate(ctx, containerConfig, hostConfig,
-		networkConfig, nil, nodeName)
+		networkConfig, nil, spec.name)
 	if err != nil {
 		return fmt.Errorf("failed to create container: %w", err)
 	}

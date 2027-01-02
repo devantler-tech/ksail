@@ -22,9 +22,11 @@ import (
 type dockerRecoveryPreview struct {
 	updatableUpgraderFake
 
-	path, endpoint string
-	readBaseline   func(string)
+	path, endpoint, savedServer string
+	readBaseline                func(string)
 }
+
+func (p *dockerRecoveryPreview) KeepDockerAPIServer(server string) { p.savedServer = server }
 
 func (p *dockerRecoveryPreview) DockerRecoveryEndpoints(context.Context, string) ([]string, error) {
 	return []string{p.endpoint}, nil
@@ -100,6 +102,8 @@ spec:
 	})
 	require.NoError(t, clientcmd.WriteToFile(*config, path))
 
+	lostServer := config.Clusters["test"].Server
+
 	root, err := os.OpenRoot(filepath.Dir(path))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, root.Close()) })
@@ -128,5 +132,6 @@ spec:
 	assert.NotEmpty(t, provisioner.path)
 	assert.NoFileExists(t, provisioner.path)
 	assert.Zero(t, provisioner.updates)
+	assert.Equal(t, lostServer, provisioner.savedServer, "the replacement takes over this address")
 	assert.Equal(t, before, readOfflinePreviewConfig(t, root, filename))
 }
