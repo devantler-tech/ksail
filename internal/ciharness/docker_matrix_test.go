@@ -86,11 +86,8 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 	want := expandDockerMatrix(t, baseline)
 	got := expandDockerMatrix(t, job.Strategy.Matrix)
 	require.Len(t, want, 30, "the frozen baseline contains all thirty scenarios")
-	want = append(
-		talosTrialHosts(t, want),
-		nestedKindRoutingScenario(),
-		offlineMirrorExportScenario(),
-	)
+	want = talosTrialHosts(t, want)
+	want = append(want, nestedKindRoutingScenario(), mirrorOutageScenario())
 	require.Len(t, got, len(want))
 
 	run := findHarnessStep(t, job.Steps, "🧪 Run KSail System Test")
@@ -188,7 +185,7 @@ func nestedKindRoutingScenario() map[string]string {
 	}
 }
 
-func offlineMirrorExportScenario() map[string]string {
+func mirrorOutageScenario() map[string]string {
 	return map[string]string{
 		"distribution": "Vanilla", "provider": "Docker", "init": "true",
 		"args": "--name warm-mirror-export", "docker-hub-offline": "true",
