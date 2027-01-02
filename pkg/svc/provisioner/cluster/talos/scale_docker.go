@@ -153,7 +153,9 @@ func (p *Provisioner) addDockerNodes(
 		if err != nil {
 			return err
 		}
+	}
 
+	if role == RoleControlPlane && len(specs) > 0 {
 		specs[0].ports, err = p.replacementPorts(ctx, clusterName, existing)
 		if err != nil {
 			return err
