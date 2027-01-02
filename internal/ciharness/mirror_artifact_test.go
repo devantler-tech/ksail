@@ -126,11 +126,14 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	producer := workflow.Jobs["warm-mirror-cache"]
 	matrix := workflow.Jobs["system-test-docker"]
 
-	const optionalAuth = "!inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && "
-	const anonymous = "inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm"
-	const liveUpstream = "matrix.docker-hub-offline != 'true' && "
-	const configuredUsername = "vars.DOCKERHUB_USERNAME != '' }}"
-	const anonymousConfiguration = "Use anonymous registry configuration"
+	const (
+		optionalAuth           = "!inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && "
+		anonymous              = "inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm"
+		liveUpstream           = "matrix.docker-hub-offline != 'true' && "
+		configuredUsername     = "vars.DOCKERHUB_USERNAME != '' }}"
+		anonymousConfiguration = "Use anonymous registry configuration"
+	)
+
 	assert.Equal(t, "${{ "+optionalAuth+configuredUsername,
 		findHarnessStep(t, producer.Steps, "🔐 Login to Docker Hub").If)
 	assert.Equal(t, "${{ "+liveUpstream+optionalAuth+configuredUsername,
@@ -138,6 +141,7 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	assert.Equal(t, anonymous, findHarnessStep(t, producer.Steps, anonymousConfiguration).If)
 	assert.Equal(t, "matrix.docker-hub-offline == 'true' || "+anonymous,
 		findHarnessStep(t, matrix.Steps, anonymousConfiguration).If)
+
 	for _, steps := range [][]harnessStep{producer.Steps, matrix.Steps} {
 		assert.Equal(t, "bash .github/scripts/use-anonymous-registry-config.sh",
 			findHarnessStep(t, steps, anonymousConfiguration).Run)
