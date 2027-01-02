@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+scratch=$(mktemp -d -- "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/validation-equivalence-test.XXXXXX")
+trap 'rm -r -- "$scratch"' EXIT
+
+platform="$scratch/platform"
+mkdir -- "$platform"
+printf '{}\n' >"$platform/ksail.prod.yaml"
+
+cat >"$scratch/validator" <<'VALIDATOR'
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $# -eq 4 && $1 == --config && -s $2 && $3 == workload && $4 == validate ]] || exit 2
+fixture=${0%/*}
+variant=${0##*/}
+
+# Keep both GNU time receipts positive and give the candidate a timing margin.
+if [[ "$variant" == baseline ]]; then
+	sleep 0.30
+	# Keep the marker outside the fresh per-run caches so the replay can use its own fixture.
+	if [[ -e "$fixture/baseline-ran" ]]; then
+		variant=baseline-replay
+	else
+		: >"$fixture/baseline-ran"
+	fi
+else
+	sleep 0.03
+fi
+
+cat -- "$fixture/$variant.stdout"
+VALIDATOR
+
+fail() {
+	printf 'FAIL: %s\n' "$*" >&2
+	exit 1
+}
+
+run_case() {
+	local name="$1" expected_status="$2" baseline="$3" replay="$4" candidate="$5"
+	shift 5
+	local fixture="$scratch/$name" output="$scratch/$name.log" status=0 diagnostic
+
+	mkdir -- "$fixture"
+	install -m 755 -- "$scratch/validator" "$fixture/baseline"
+	install -m 755 -- "$scratch/validator" "$fixture/candidate"
+	printf '%s\n' "$baseline" >"$fixture/baseline.stdout"
+	printf '%s\n' "$replay" >"$fixture/baseline-replay.stdout"
+	printf '%s\n' "$candidate" >"$fixture/candidate.stdout"
+
+	RUNNER_TEMP="$scratch" bash "$script_dir/compare-workload-validation-output.sh" \
+		"$fixture/baseline" "$fixture/candidate" "$platform" >"$output" 2>&1 || status=$?
+
+	if grep -Fq -- 'private-fixture-' "$output"; then
+		fail "$name printed a synthetic workload payload"
+	fi
+	if [[ "$status" != "$expected_status" ]]; then
+		cat -- "$output" >&2
+		fail "$name exited with status $status, expected $expected_status"
+	fi
+	for diagnostic; do
+		if ! grep -Fxq -- "$diagnostic" "$output"; then
+			cat -- "$output" >&2
+			fail "$name did not report '$diagnostic'"
+		fi
+	done
+}
+
+run_case baseline-replay-mismatch 1 private-fixture-original private-fixture-changed private-fixture-changed \
+	'Normalized baseline stdout differs on cold replay.' \
+	'First differing normalized stdout record for baseline and baseline replay: 1 (other vs other).'
+
+run_case candidate-mismatch 1 private-fixture-original private-fixture-original private-fixture-changed \
+	'Original and replay baseline stdout match.' \
+	'Baseline and candidate normalized stdout differ.' \
+	'First differing normalized stdout record for baseline and candidate: 1 (other vs other).'
+
+progress() {
+	printf '%s\n' '🔨 Inspecting kustomization inputs...' "✔ private-fixture-$1 inspected" \
+		"✔ private-fixture-$2 inspected" '✔ 2 kustomizations inspected'
+}
+
+run_case reordered-progress 0 "$(progress first second)" "$(progress second first)" "$(progress second first)" \
+	'Baseline, replay and candidate normalized stdout match.' \
+	'Workload validation findings match and the candidate met both limits.'
+
+printf '%s\n' 'PASS: cold replay mismatch, candidate mismatch, and equivalent reordered progress'

@@ -163,6 +163,44 @@ normalize_capture() {
 	fi
 }
 
+report_findings_difference() {
+	local stream="$1" comparison="$2" description="$3"
+
+	# Give the hosted run a location and record type without publishing any captured output.
+	awk -v stream="$stream" -v description="$description" '
+		function kind(line, status) {
+			if (status == 0) return "end of capture"
+			if (stream == "stderr") {
+				if (line ~ /^[0-9]+:⚠ /) return "warning"
+				if (line ~ /^[0-9]+:ℹ /) return "information"
+				return "other"
+			}
+			sub(/^[0-9]+\t/, "", line)
+			if (line ~ /^(🔨 Inspecting|✅ Validating|🛡️ Evaluating|📄 Validating) /) return "stage heading"
+			if (line ~ /^✔ [0-9]+ (kustomizations|files) (inspected|validated)$/) return "stage total"
+			if (line ~ /^✔ /) return "completion"
+			if (line ~ /^✗ /) return "failure"
+			if (line ~ /^⚠ /) return "warning"
+			if (line ~ /^ℹ /) return "information"
+			return "other"
+		}
+		BEGIN {
+			for (record = 1; ; record++) {
+				left_status = (getline left < ARGV[1])
+				right_status = (getline right < ARGV[2])
+				if (left_status < 0 || right_status < 0) exit 1
+				if (left_status == 0 && right_status == 0) exit 0
+				if (left_status != right_status || ("x" left) != ("x" right)) {
+					printf "First differing normalized %s record for baseline and %s: %d (%s vs %s).\n",
+						stream, description, record, kind(left, left_status), kind(right, right_status)
+					exit 0
+				}
+			}
+		}
+	' "$scratch/baseline.findings" "$scratch/$comparison.findings" ||
+		printf 'Could not locate the first differing normalized %s record.\n' "$stream"
+}
+
 compare_findings() {
 	local stream="$1" label
 
@@ -180,10 +218,12 @@ compare_findings() {
 
 	if ! cmp -s -- "$scratch/baseline.findings" "$scratch/baseline-replay.findings"; then
 		printf 'Normalized baseline %s differs on cold replay.\n' "$stream" >&2
+		report_findings_difference "$stream" baseline-replay 'baseline replay'
 		return 1
 	fi
 	if ! cmp -s -- "$scratch/baseline.findings" "$scratch/candidate.findings"; then
 		printf 'Baseline and candidate normalized %s differ.\n' "$stream" >&2
+		report_findings_difference "$stream" candidate candidate
 		return 1
 	fi
 

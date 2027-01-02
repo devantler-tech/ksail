@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/compare-workload-validation.yaml
       - .github/scripts/compare-workload-validation-output.sh
+      - .github/scripts/compare-workload-validation-output.test.sh
   workflow_dispatch:
 
 permissions:
@@ -31,6 +32,9 @@ jobs:
           ref: ${{ env.CONTROL_REVISION }}
           path: control
           persist-credentials: false
+
+      - name: Test the comparison with synthetic output
+        run: bash control/.github/scripts/compare-workload-validation-output.test.sh
 
       - name: Check out baseline KSail
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
