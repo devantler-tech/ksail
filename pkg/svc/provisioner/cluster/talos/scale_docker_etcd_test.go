@@ -185,18 +185,35 @@ type dockerEtcdRefusalCase struct {
 func dockerEtcdRefusalCases() []dockerEtcdRefusalCase {
 	return []dockerEtcdRefusalCase{
 		{name: "disagreeing slot identity", change: disagreeOnDockerEtcdSlot},
-		{name: "insufficient surviving quorum", change: func(f *dockerEtcdFixture, _ *network.Inspect) {
-			f.members = append(f.members, dockerEtcdTestMember(4, "control-plane-4", "10.5.3.5"))
-		}},
+		{
+			name: "insufficient surviving quorum",
+			change: func(f *dockerEtcdFixture, _ *network.Inspect) {
+				f.members = append(
+					f.members,
+					dockerEtcdTestMember(4, "control-plane-4", "10.5.3.5"),
+				)
+			},
+		},
 		{name: "stale member still leads", change: func(f *dockerEtcdFixture, _ *network.Inspect) {
 			f.leader = 1
 		}},
-		{name: "slot already attached", inspects: true, change: func(_ *dockerEtcdFixture, observed *network.Inspect) {
-			observed.Containers["unexpected-container"] = network.EndpointResource{IPv4Address: "10.5.3.2/24"}
-		}},
-		{name: "uncertain removal", inspects: true, removes: true, change: func(f *dockerEtcdFixture, _ *network.Inspect) {
-			f.remove = func(uint64) error { return errDockerEtcdRemovalUncertain }
-		}},
+		{
+			name:     "slot already attached",
+			inspects: true,
+			change: func(_ *dockerEtcdFixture, observed *network.Inspect) {
+				observed.Containers["unexpected-container"] = network.EndpointResource{
+					IPv4Address: "10.5.3.2/24",
+				}
+			},
+		},
+		{
+			name:     "uncertain removal",
+			inspects: true,
+			removes:  true,
+			change: func(f *dockerEtcdFixture, _ *network.Inspect) {
+				f.remove = func(uint64) error { return errDockerEtcdRemovalUncertain }
+			},
+		},
 		{
 			name: "membership unchanged after removal", inspects: true, removes: true,
 			change: func(f *dockerEtcdFixture, _ *network.Inspect) {
