@@ -49,7 +49,8 @@ func OpenRegularFileWithin(basePath, relPath string) (*os.File, error) {
 	}
 
 	file, openErr := openRegularFile(root, rel)
-	if err = errors.Join(openErr, root.Close()); err != nil {
+	err = errors.Join(openErr, root.Close())
+	if err != nil {
 		if file != nil {
 			err = errors.Join(err, file.Close())
 		}
@@ -129,7 +130,8 @@ func ReadRegularFileWithin(basePath, relPath string, maxBytes int64) ([]byte, er
 	}
 
 	data, readErr := io.ReadAll(io.LimitReader(file, readLimit))
-	if err = errors.Join(readErr, file.Close()); err != nil {
+	err = errors.Join(readErr, file.Close())
+	if err != nil {
 		return nil, fmt.Errorf("read file %q: %w", relPath, err)
 	}
 
