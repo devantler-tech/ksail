@@ -1199,6 +1199,7 @@ runs:
         ARGS: ${{ steps.resolve-args.outputs.args }}
         NEW_SERVER_TYPE: ${{ inputs.rolling-resize-server-type }}
         K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
+        TEST_IMAGE: ${{ inputs.test-workload-image }}
       run: |
         set -o pipefail
         LOG_FILE="/tmp/ksail-system-test-logs/cluster-update-rolling-resize.log"
@@ -1209,8 +1210,18 @@ runs:
 
         # Strip init-only flags that cluster update does not accept.
         UPDATE_ARGS=$(echo "$ARGS" | sed 's/--image-verification [^ ]*//')
-        # shellcheck disable=SC2086
-        ksail cluster update --force --distribution "$DISTRIBUTION" --provider "$PROVIDER" $UPDATE_ARGS $K8S_VERSION_FLAG
+        # shellcheck disable=SC2206
+        UPDATE=(ksail cluster update --force --distribution "$DISTRIBUTION" --provider "$PROVIDER" $UPDATE_ARGS $K8S_VERSION_FLAG)
+
+        # With two workers or more, a Service behind a load balancer must keep answering
+        # while its workers are replaced (ksail#9604).
+        WORKERS=$(kubectl get nodes --selector '!node-role.kubernetes.io/control-plane' --no-headers | wc -l)
+        LOAD_BALANCER=$(yq -r '.spec.cluster.loadBalancer // ""' ksail.yaml)
+        if [[ "$DISTRIBUTION" == Talos && "$WORKERS" -ge 2 && "$LOAD_BALANCER" != Disabled ]]; then
+          bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/load-balancer-during-resize.sh" "${UPDATE[@]}"
+        else
+          "${UPDATE[@]}"
+        fi
 
         echo "=== Verifying cluster is healthy after rolling resize ==="
         ksail cluster info

@@ -31,7 +31,7 @@ There is no offline phase any more: manifest generation, the `open mcp --help` s
 - **API-dependent Gen** — `workload gen clusterrole` and `role` (require API server for resource group discovery)
 - **Backup & Restore** (`ksail-test-backup-restore`) — Deploy workload, backup cluster, delete workload, restore from backup, verify restoration
 - **Cluster Update** — Dry-run and actual update with regression detection
-- **Optional provider trials** — Kubernetes upgrade, Hetzner rolling resize, Talos schematic rollout, autoscaler inventory and floating IP toggle, each behind its own input (see [Inputs](#inputs))
+- **Optional provider trials** — Kubernetes upgrade, Hetzner rolling resize, Talos schematic rollout, autoscaler inventory and floating IP toggle, each behind its own input (see [Inputs](#inputs)). With two Talos workers or more, the rolling resize also calls a load balancer all the while and fails when a call times out
 
 ### Phase 4b — Lifecycle Tests
 

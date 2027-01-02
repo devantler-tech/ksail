@@ -380,7 +380,7 @@ func (p *Provisioner) drainAndDeleteHetznerWorker(
 		recycled[name] = true
 	}
 
-	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
+	deleteErr := p.deleteDrainedServer(ctx, clientset, hzProvider, server, drained.nodeName)
 	if deleteErr != nil {
 		p.reopenPoolServer(
 			ctx,
