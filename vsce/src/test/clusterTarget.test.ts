@@ -149,7 +149,14 @@ test("the question names what an update on Hetzner can delete", async () => {
   }
   assert.match(questions[0], /delete and replace the autoscaler's servers/);
   assert.doesNotMatch(questions[1], /autoscaler/);
-  assert.match(questions[1], /refuses to recreate .* but it can upgrade versions first/);
+  for (const question of questions) {
+    assert.match(question, /Review the KSail plan for node restarts and version changes/);
+    assert.doesNotMatch(question, /even for changes shown as in-place/);
+    const terminalWarning = question.split(". ").find((sentence) => /\bterminal\b/.test(sentence));
+    assert.ok(terminalWarning, "the question explains which changes need a terminal");
+    assert.match(terminalWarning, /recreat.*wip.*(?:reduc|lower)/);
+    assert.match(question, /(?:upgrade versions|version upgrades|version changes)[^.]*before[^.]*refus/i);
+  }
 });
 
 test("an update that the user does not confirm changes nothing", async () => {
