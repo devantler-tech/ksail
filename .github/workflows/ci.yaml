@@ -3442,16 +3442,21 @@ jobs:
           [[ -d "$CANDIDATE" ]] || { echo "There is no notice candidate."; exit 0; }
           cp -R "$CANDIDATE/." .
           git add --all -- notices/go .github/go-notice-receipts.json
-          patch="$(mktemp)"
-          git diff --cached --binary --no-renames HEAD -- notices/go .github/go-notice-receipts.json | gzip -9 >"$patch"
-          if (($(wc -c <"$patch") > 1048576)); then
+          # A manifest is one long line, so a patch would hold each of them twice. A pack holds the differences.
+          tree="$(git write-tree)"
+          pack="$(mktemp)"
+          commit="$(git -c user.name=ci -c user.email=ci@localhost commit-tree "$tree" -p HEAD -m notices)"
+          printf '%s\n^HEAD\n' "$commit" | git pack-objects --quiet --revs --thin --stdout >"$pack"
+          if (($(wc -c <"$pack") > 4194304)); then
             echo "::warning::The notice change is too large for the log. Use the artifact."
             exit 0
           fi
-          echo "To apply it on ${HEAD_SHA}: base64 -d | gzip -d | git apply --index"
-          echo "GO-NOTICES-PATCH-BEGIN"
-          base64 <"$patch"
-          echo "GO-NOTICES-PATCH-END"
+          echo "Decode the lines below on a checkout of ${HEAD_SHA}, then take the files from the tree:"
+          echo "  base64 -d | git index-pack --fix-thin --stdin"
+          echo "  git checkout ${tree} -- notices/go .github/go-notice-receipts.json"
+          echo "GO-NOTICES-PACK-BEGIN"
+          base64 <"$pack"
+          echo "GO-NOTICES-PACK-END"
 
   local-recovery-trial:
     name: 🧪 Local Connection Recovery Acceptance
