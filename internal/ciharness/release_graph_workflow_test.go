@@ -233,6 +233,7 @@ diff -r "$CANDIDATE/.github" .github
 	command := exec.CommandContext(t.Context(), "bash")
 	command.Dir = t.TempDir()
 	command.Stdin = strings.NewReader(before + printed.Run + after)
+
 	command.Env = append(os.Environ(),
 		"HEAD_SHA=0123456789", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
 	output, err := command.CombinedOutput()
