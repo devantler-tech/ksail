@@ -19,6 +19,8 @@ You can also use it with existing clusters, from VS Code, in a browser, in the d
 **[KSail Cluster action](https://github.com/marketplace/actions/ksail-cluster)** ·
 **[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)** · **[Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode)** · **[Support](#community--support)**
 
+If your editor's registry offers an older version, [install the current extension from a VSIX](vsce/README.md#from-vsix).
+
 ## Why KSail
 
 A local Kubernetes setup usually means installing and connecting Kind or K3d, kubectl, Helm, a GitOps
