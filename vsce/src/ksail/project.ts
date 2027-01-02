@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { lstat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import * as vscode from "vscode";
 
@@ -44,4 +44,25 @@ export async function findProject(): Promise<string | undefined> {
     dir = parent;
   }
   return undefined;
+}
+
+/** Record the project file's path and contents and return a check for the same file state. */
+export async function captureUpdateConfig(): Promise<() => Promise<void>> {
+  async function snapshot() {
+    try {
+      const path = await findProject();
+      if (path) { return { path, contents: await readFile(path) }; }
+    } catch (error) {
+      throw new Error("Cannot read the project's ksail.yaml. Check the file, then run Update Cluster again", { cause: error });
+    }
+    throw new Error("Cannot find the project's ksail.yaml. Open the project folder, then run Update Cluster again");
+  }
+
+  const preview = await snapshot();
+  return async () => {
+    const current = await snapshot();
+    if (current.path !== preview.path || !current.contents.equals(preview.contents)) {
+      throw new Error("The project's ksail.yaml changed. Run Update Cluster again to see what would change");
+    }
+  };
 }

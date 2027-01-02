@@ -24,7 +24,13 @@ export const folder = (fsPath: string) => ({ uri: { fsPath } });
 export const Uri = { file: (fsPath: string) => ({ fsPath }) };
 export const saves: string[] = [];
 export const extensions: string[] = [];
-export const state = { config: "", list: "[]", updatePreview: { stdout: "", stderr: "" } };
+export const state = {
+  config: "",
+  configContents: "" as string | undefined,
+  list: "[]",
+  updatePreview: { stdout: "", stderr: "" },
+  beforeWarningAnswer: undefined as (() => void) | undefined,
+};
 export const workspace = {
   workspaceFolders: [folder("/one")],
   getConfiguration: () => ({ get: () => binary }),
@@ -32,6 +38,12 @@ export const workspace = {
 
 export async function lstat(file: string) {
   if (file !== state.config) { throw Object.assign(new Error(), { code: "ENOENT" }); }
+}
+
+export async function readFile(file: string) {
+  await lstat(file);
+  if (state.configContents === undefined) { throw Object.assign(new Error(), { code: "EACCES" }); }
+  return Buffer.from(state.configContents);
 }
 
 export function spawn(_file: string, args: string[], options: { cwd: string }) {
@@ -93,7 +105,11 @@ export const window = {
   showQuickPick: (items: unknown[]) => items[Number(keys.shift())],
   showInformationMessage: log,
   showErrorMessage: log,
-  showWarningMessage: async (message: string) => { log(message); return keys.shift(); },
+  showWarningMessage: async (message: string) => {
+    log(message);
+    state.beforeWarningAnswer?.();
+    return keys.shift();
+  },
   showSaveDialog: ({ defaultUri, filters }: { defaultUri: { fsPath: string }; filters: Record<string, string[]> }) => {
     extensions.push(...Object.values(filters).flat());
     saves.push(defaultUri.fsPath);

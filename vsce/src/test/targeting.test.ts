@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { binary, calls, keys, messages, output, run, state, terminals } from "./editor.js";
+import { binary, calls, folder, keys, messages, output, run, state, terminals, workspace } from "./editor.js";
 
 test("Connect passes the executable and nested context as separate arguments", async () => {
   state.list = '[{"name":"lab","provider":"kubernetes","distribution":"K3s"}]';
@@ -22,18 +22,59 @@ test("Escape cancels the context picker without launching a terminal", async () 
   assert.deepEqual(messages, []);
 });
 
-test("an update preview with only stderr keeps the diagnostic and withholds confirmation", async () => {
-  const diagnostic = "Warning: unable to preview the update";
+const updateCwd = "/two/child";
+const discover = { args: ["cluster", "list", "--output", "json"], cwd: updateCwd };
+const apply = { args: ["cluster", "update", "--name", "lab", "--provider", "docker"], cwd: updateCwd };
+const preview = { ...apply, args: [...apply.args, "--dry-run"] };
+
+function prepareUpdate(beforeWarningAnswer?: () => void) {
+  workspace.workspaceFolders = [folder("/one"), folder(updateCwd)];
+  state.config = "/two/ksail.yaml";
+  state.configContents = "spec:\n  cluster:\n    workers: 1\n";
   state.list = '[{"name":"lab","provider":"docker","distribution":"Vanilla"}]';
+  state.updatePreview = { stdout: "Change worker count", stderr: "" };
+  state.beforeWarningAnswer = beforeWarningAnswer;
+}
+
+test("an update preview with only stderr keeps the diagnostic and withholds confirmation", async () => {
+  prepareUpdate();
+  const diagnostic = "Warning: unable to preview the update";
   state.updatePreview = { stdout: "", stderr: diagnostic };
 
-  await run("update", 0, "Update");
+  await run("update", 1, 0, "Update");
 
-  assert.deepEqual(calls.map(({ args }) => args), [
-    ["cluster", "list", "--output", "json"],
-    ["cluster", "update", "--name", "lab", "--provider", "docker", "--dry-run"],
-  ]);
+  assert.deepEqual(calls, [discover, preview]);
   assert.deepEqual(keys, ["Update"]);
   assert.match(messages.join("\n"), /did not say what would change/);
   assert.ok(output.join("").includes(diagnostic));
+});
+
+test("an edit to the selected project's config while confirmation is open blocks the update", async () => {
+  prepareUpdate(() => { state.configContents = "spec:\n  cluster:\n    workers: 2\n"; });
+
+  await run("update", 1, 0, "Update");
+
+  assert.deepEqual(keys, []);
+  assert.deepEqual(calls, [discover, preview]);
+  assert.match(messages.join("\n"), /ksail\.yaml changed\. Run Update Cluster again/);
+});
+
+test("a config that becomes unreadable while confirmation is open blocks the update", async () => {
+  prepareUpdate(() => { state.configContents = undefined; });
+
+  await run("update", 1, 0, "Update");
+
+  assert.deepEqual(keys, []);
+  assert.deepEqual(calls, [discover, preview]);
+  assert.match(messages.join("\n"), /Cannot read the project's ksail\.yaml\..*run Update Cluster again/);
+});
+
+test("an unchanged config lets the confirmed update run in the selected project", async () => {
+  prepareUpdate();
+
+  await run("update", 1, 0, "Update");
+
+  assert.deepEqual(keys, []);
+  assert.deepEqual(calls, [discover, preview, apply]);
+  assert.match(messages.join("\n"), /Cluster "lab" updated successfully/);
 });
