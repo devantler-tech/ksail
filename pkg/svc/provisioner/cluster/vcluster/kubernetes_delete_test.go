@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -64,8 +65,6 @@ func TestDeleteRejectsMissingConfiguredHostBeforeAnyMutation(t *testing.T) {
 
 // A create that fails before the chart is installed leaves only the namespace behind.
 func TestDeleteRemovesOnlyItsOwnLeftoverNamespace(t *testing.T) {
-	const other = `{"metadata":{"name":"other","labels":{"app":"vcluster","release":"other"}}}`
-
 	for name, test := range map[string]struct {
 		labels map[string]string
 		others string
@@ -75,7 +74,9 @@ func TestDeleteRemovesOnlyItsOwnLeftoverNamespace(t *testing.T) {
 		"without labels":      {stays: true},
 		"for another cluster": {labels: kubernetesprovider.CommonLabels("prod"), stays: true},
 		"with another vCluster in it": {
-			labels: kubernetesprovider.CommonLabels("fixture"), others: other, stays: true,
+			labels: kubernetesprovider.CommonLabels("fixture"),
+			others: otherVClusterController,
+			stays:  true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -249,6 +250,7 @@ const (
 	deletionFixtureNamespace = "vcluster-fixture"
 	deletionFixtureKey       = "sh.helm.release.v1.fixture.v1"
 	deletionSecretsPath      = "/api/v1/namespaces/" + deletionFixtureNamespace + "/secrets"
+	otherVClusterController  = `{"metadata":{"name":"other","labels":{"app":"vcluster","release":"other"}}}`
 )
 
 func TestDeleteUninstallsStoredReleaseEvenWithoutControllers(t *testing.T) {
@@ -279,13 +281,55 @@ func TestDeleteResumesVClusterCleanupAfterHelmUninstall(t *testing.T) {
 	assert.Equal(t, int32(2), fixture.releaseWrites.Load(), "uninstall only on the first attempt")
 }
 
-func TestDeleteWithoutNamespaceAccessPurgesOnlyTheUninstalledRevision(t *testing.T) {
-	t.Setenv("HELM_DRIVER", "secret")
-	provisioner, fixture := provisionerWithStoredRelease(t)
-	fixture.namespaceForbidden.Store(true)
-	require.NoError(t, provisioner.Delete(t.Context(), deletionFixtureName))
-	assert.Zero(t, fixture.namespaceDeletions.Load())
-	assert.Nil(t, fixture.record.Load())
+func TestDeleteWithRetainedNamespaceWarnsAboutRemainingResources(t *testing.T) {
+	for name, test := range map[string]struct {
+		namespaceForbidden bool
+		namespaceShared    bool
+	}{
+		"namespace access forbidden":    {namespaceForbidden: true},
+		"namespace has another release": {namespaceShared: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HELM_DRIVER", "secret")
+			provisioner, fixture := provisionerWithStoredRelease(t)
+			fixture.namespaceForbidden.Store(test.namespaceForbidden)
+			fixture.namespaceShared.Store(test.namespaceShared)
+
+			output := captureDeletionStderr(t, func() {
+				require.NoError(t, provisioner.Delete(t.Context(), deletionFixtureName))
+			})
+			assert.Zero(t, fixture.namespaceDeletions.Load())
+			assert.Nil(t, fixture.record.Load())
+			assert.Contains(t, output, deletionFixtureNamespace)
+			assert.Contains(t, output, "Service/apiserver")
+			assert.Contains(t, output, "CoreDNS resources")
+		})
+	}
+}
+
+func captureDeletionStderr(t *testing.T, run func()) string {
+	t.Helper()
+
+	file, err := os.CreateTemp(t.TempDir(), "stderr-*")
+	require.NoError(t, err)
+
+	original := os.Stderr
+	os.Stderr = file
+
+	defer func() {
+		os.Stderr = original
+		_ = file.Close()
+	}()
+
+	run()
+
+	_, err = file.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+
+	output, err := io.ReadAll(file)
+	require.NoError(t, err)
+
+	return string(output)
 }
 
 func TestDeleteLeavesNamespaceWhenSameNameReleaseIsRecreated(t *testing.T) {
@@ -305,6 +349,7 @@ type storedReleaseHost struct {
 	replaceOnPriorityRead atomic.Pointer[corev1.Secret]
 	failPriorityRead      atomic.Bool
 	namespaceForbidden    atomic.Bool
+	namespaceShared       atomic.Bool
 	namespaceDeletions    atomic.Int32
 	releaseWrites         atomic.Int32
 }
@@ -441,7 +486,17 @@ func (f *storedReleaseHost) deleteRecord(writer http.ResponseWriter, request *ht
 func (f *storedReleaseHost) serveDiscovery(writer http.ResponseWriter, path string) bool {
 	switch path {
 	case "/apis/apps/v1/namespaces/" + deletionFixtureNamespace + "/statefulsets":
-		_, _ = fmt.Fprint(writer, `{"apiVersion":"apps/v1","kind":"StatefulSetList","items":[]}`)
+		var items string
+
+		if f.namespaceShared.Load() {
+			items = otherVClusterController
+		}
+
+		_, _ = fmt.Fprintf(
+			writer,
+			`{"apiVersion":"apps/v1","kind":"StatefulSetList","items":[%s]}`,
+			items,
+		)
 	case "/apis/apps/v1/namespaces/" + deletionFixtureNamespace + "/deployments":
 		_, _ = fmt.Fprint(writer, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[]}`)
 	case "/api/v1/namespaces/" + deletionFixtureNamespace:
